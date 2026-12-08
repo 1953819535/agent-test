@@ -1,0 +1,114 @@
+/**
+ * 轨迹展示的纯函数：怎么把一行工具调用"一句话说清"。
+ * 组件只负责渲染，判断逻辑集中在这里，实时流与回看共用。
+ */
+
+import { escapeHtml } from "./escape.js";
+
+/** `tool({"a":1})` → {a:1}；解析不了返回 null */
+export function parseArgs(text) {
+  const s = String(text ?? "");
+  const i = s.indexOf("{");
+  const j = s.lastIndexOf("}");
+  if (i < 0 || j <= i) return null;
+  try {
+    return JSON.parse(s.slice(i, j + 1));
+  } catch {
+    return null;
+  }
+}
+
+/** 各工具"最该让人一眼看到"的参数：路径 / 命令 / 关键词 / URL / 任务 */
+const SUMMARY_KEYS = {
+  read_file: "path",
+  list_files: "path",
+  search_in_files: "keyword",
+  http_get: "url",
+  write_file: "path",
+  edit_file: "path",
+  delete_file: "path",
+  run_command: "command",
+  spawn_agent: "task",
+};
+
+const oneLine = (v, n = 72) => {
+  const s = String(v ?? "").replace(/\s+/g, " ").trim();
+  return s.length > n ? `${s.slice(0, n)}…` : s;
+};
+
+/** 工具行的一行摘要（参数列）；没有参数的工具返回空串 */
+export function argSummary(tool, argsText) {
+  const a = parseArgs(argsText);
+  if (!a) return "";
+  const key = SUMMARY_KEYS[tool];
+  const main = key ? a[key] : Object.values(a).find((v) => typeof v === "string" && v);
+  if (main == null || main === "") return "";
+  let s = oneLine(main);
+  if (tool === "read_file" && Number(a.offset) > 1) s += ` · 第 ${Number(a.offset)} 行起`;
+  if (tool === "search_in_files" && a.ext) s += ` · ${a.ext}`;
+  if (tool === "analyze_logs") s = `最近 ${Number(a.days) || 1} 天`;
+  return s;
+}
+
+/** 耗时：ms / s / m+s 三档，避免"48231ms"这种读不动的数字 */
+export function fmtMs(ms) {
+  const n = Number(ms) || 0;
+  if (n >= 60_000) return `${Math.floor(n / 60_000)}m${Math.round((n % 60_000) / 1000)}s`;
+  return n >= 1000 ? `${(n / 1000).toFixed(1)}s` : `${n}ms`;
+}
+
+/** 事件归属 → 人类可读标签：根层 = 主 Agent；agent-3 = 子 Agent #3 */
+export function agentLabel(agentId) {
+  const m = /^agent-(\d+)$/.exec(String(agentId ?? ""));
+  return m ? `子 Agent #${m[1]}` : "主 Agent";
+}
+
+/** 一次运行的摘要统计：右侧面板头部与对话内的"运行胶囊"共用，保证两处数字一致 */
+export function runStats(tree) {
+  const rows = tree ? Object.values(tree.index || {}) : [];
+  const tools = rows.filter((r) => r.kind === "tool");
+  const rootRounds = rows.filter((r) => r.kind === "round" && !r.depth).length;
+  return {
+    rounds: tree?.summary?.rounds ?? rootRounds,
+    tools: tools.length,
+    spawned: tools.filter((r) => r.tool === "spawn_agent").length,
+    failed: tools.filter((r) => r.state === "error" && !r.policy).length,
+    rejected: tools.filter((r) => r.policy).length,
+    ms: tree?.summary?.durationMs ?? null,
+  };
+}
+
+/** 长文本截断并注明原始长度（缺失部分不脑补） */
+export function cut(text, n) {
+  const t = String(text ?? "");
+  return t.length > n ? `${t.slice(0, n)}\n…(已截断，共 ${t.length} 字符)` : t;
+}
+
+/** 参数 JSON 的人类可读形式（展开详情里用） */
+export function prettyArgs(argsText, max = 1200) {
+  const a = parseArgs(argsText);
+  return cut(a ? JSON.stringify(a, null, 2) : argsText, max);
+}
+
+/**
+ * 批准前的参数预览：用户得知道自己批的是什么。
+ * 返回已转义的 HTML 片段；解析不了返回 null，由调用方回退到原始文本。
+ */
+export function confirmPreviewHtml(tool, argsText) {
+  const a = parseArgs(argsText);
+  if (!a) return null;
+  if (tool === "write_file") {
+    return `<div class="pv-path">${escapeHtml(a.path)}</div><pre class="pv-code">${escapeHtml(cut(a.content, 600))}</pre>`;
+  }
+  if (tool === "edit_file") {
+    return (
+      `<div class="pv-path">${escapeHtml(a.path)}</div>` +
+      `<pre class="pv-code"><span class="pv-del">- ${escapeHtml(cut(a.oldText, 400))}</span>` +
+      `<span class="pv-add">+ ${escapeHtml(cut(a.newText, 400))}</span></pre>`
+    );
+  }
+  if (tool === "run_command") {
+    return `<pre class="pv-code pv-cmd">${escapeHtml(cut(a.command, 300))}</pre>`;
+  }
+  return null;
+}
