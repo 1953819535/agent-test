@@ -280,8 +280,11 @@ const gitRollbackTool: Tool = {
     if (!hash) {
       return "错误：本工作区还没有创建过回滚点（尚未发生过写操作）";
     }
-    // "-- ." 限定只回滚工作区子目录（外层仓库可能包含工作区之外的文件）
-    const r = await git(ctx.sandbox.root, ["reset", "--hard", hash, "--", "."]);
+    // "-- ." 限定只回滚工作区子目录（外层仓库可能包含工作区之外的文件）。
+    // 不能用 `git reset --hard <hash> -- .`：git 对 hard reset 携带 pathspec 会直接报
+    // "Cannot do hard reset with paths"（实测发现的 bug）。
+    // `git checkout <hash> -- .` 同时更新 index 与工作树，且只作用于该路径范围。
+    const r = await git(ctx.sandbox.root, ["checkout", hash, "--", "."]);
     if (r.code !== 0) {
       return `错误：回滚失败：${r.stderr.slice(0, 300)}`;
     }
