@@ -31,7 +31,19 @@ const msg = (calls, reasoning) => ({
   ],
   usage: { prompt_tokens: 1200, completion_tokens: 180 },
 });
-const finish = (answer, reasoning) => msg([call("finish", { answer })], reasoning);
+// 自然终止：stub 以纯文本收尾（无 tool_calls 的 assistant 消息即任务出口）
+const textReply = (answer, reasoning) => ({
+  choices: [
+    {
+      message: {
+        role: "assistant",
+        content: answer,
+        reasoning_details: reasoning ? [{ type: "reasoning.summary", summary: reasoning }] : undefined,
+      },
+    },
+  ],
+  usage: { prompt_tokens: 1200, completion_tokens: 180 },
+});
 
 const server = http.createServer((req, res) => {
   let body = "";
@@ -39,6 +51,21 @@ const server = http.createServer((req, res) => {
   req.on("end", () => {
     const parsed = JSON.parse(body);
     const msgs = parsed.messages ?? [];
+    // 目标完成校验请求（无工具 + 末条是校验提示词）：demo 全部放行，不消耗剧本游标
+    const lastContent = String(msgs[msgs.length - 1]?.content ?? "");
+    if (!(parsed.tools?.length > 0) && lastContent.includes("校验当前会话目标")) {
+      return reply(res, {
+        choices: [
+          {
+            message: {
+              role: "assistant",
+              content: JSON.stringify({ passed: true, reason: "demo", nextAction: "" }),
+            },
+          },
+        ],
+        usage: {},
+      });
+    }
     const first = String(msgs.find((m) => m.role === "user")?.content ?? "");
     const level = first.startsWith("[A]") ? "a" : first.startsWith("[B]") ? "b" : "root";
     const n = ++counts[level];
@@ -71,7 +98,7 @@ const server = http.createServer((req, res) => {
             m.role === "tool" &&
             /^(已新建|已覆盖) logs[\\/]demo-ui-report\.md/.test(String(m.content ?? "")),
         );
-        out = finish(
+        out = textReply(
           wrote
             ? "## 报告已生成\n\n- **子 Agent A** 完成了行数统计\n- **子 Agent B** 汇报了系统信息\n- 报告写入 `logs/demo-ui-report.md`\n\n| 项目 | 值 |\n| --- | --- |\n| 工作区 | agent-test |\n| 模式 | confirm |"
             : "## 报告未写入\n\n写文件没有成功（被拒绝或出错），子任务结论不受影响。",
@@ -81,10 +108,10 @@ const server = http.createServer((req, res) => {
     } else if (level === "a") {
       if (n === 1) out = msg([call("list_files", { path: "packages/core/src" })], "先看目录里有什么");
       else if (n === 2) out = msg([call("search_in_files", { keyword: "export", ext: ".ts" })], "再确认导出面");
-      else out = finish("## 行数统计\n\n- `agent.ts` 约 560 行\n- `tools.ts` 约 400 行\n- `llm.ts` 约 220 行", "汇总成列表");
+      else out = textReply("## 行数统计\n\n- `agent.ts` 约 560 行\n- `tools.ts` 约 400 行\n- `llm.ts` 约 220 行", "汇总成列表");
     } else {
       if (n === 1) out = msg([call("get_system_info", {})], "取系统信息");
-      else out = finish("本机为 Windows x64，Node 22，约 16 核。");
+      else out = textReply("本机为 Windows x64，Node 22，约 16 核。");
     }
 
     setTimeout(() => {

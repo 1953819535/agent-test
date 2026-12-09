@@ -37,13 +37,15 @@ export interface ToolCall {
  * 三个字段都是可选的：旧轨迹没有它们，前端按"根层"处理。
  */
 export interface TraceItem {
-  type: "tool_call" | "tool_result" | "confirm_request" | "thinking" | "summary";
+  type: "tool_call" | "tool_result" | "confirm_request" | "thinking" | "text" | "summary";
   text: string;
   round?: number;
   callId?: string;
   tool?: string;
   ok?: boolean;
   latencyMs?: number;
+  /** 结构化结果分类：policy = 策略拒绝（只读禁用/用户未批准，非故障）。前端与日志统计读字段，不猜文案 */
+  code?: "policy";
   argsText?: string;
   agentId?: string;
   parentCallId?: string;
@@ -143,6 +145,7 @@ export async function chat(
   config: LLMConfig,
   messages: ChatMessage[],
   tools: ToolSchema[] = [],
+  signal?: AbortSignal,
 ): Promise<ChatResult> {
   const startedAt = Date.now();
   // 请求体的三个核心字段：
@@ -158,6 +161,11 @@ export async function chat(
     body.tools = tools;
     body.tool_choice = "auto"; // 显式声明：有的模型缺省时不倾向发起工具调用
   }
+  // 超时信号与调用方中止信号合并：任一触发都中止在途请求
+  // （用户点停止不再等本轮生成完；轮边界协作取消仍保留，两者互补）
+  const requestSignal = signal
+    ? AbortSignal.any([AbortSignal.timeout(config.timeoutMs), signal])
+    : AbortSignal.timeout(config.timeoutMs);
 
   // —— 请求 + 瞬时故障重试 ——
   // 日志实证：fetch failed / HTTP 524 这类瞬时失败之前会直接终结整轮任务（前面的 token 已付费）。
@@ -174,7 +182,7 @@ export async function chat(
         },
         body: JSON.stringify(body),
         // 超时兜底：网络断/端点挂了时，让错误快速浮出，而不是永远挂着
-        signal: AbortSignal.timeout(config.timeoutMs),
+        signal: requestSignal,
       });
     } catch (e) {
       logEvent("llm_call", {
@@ -184,6 +192,8 @@ export async function chat(
         latencyMs: Date.now() - attemptStartedAt,
         error: (e as Error).message.slice(0, 300),
       });
+      // 调用方主动中止（用户点停止）：原样上抛——不包装成超时、不重试
+      if (signal?.aborted) throw e;
       if (isAbortLike(e)) throw timeoutErrorOf(config);
       if (attempt >= MAX_ATTEMPTS) throw e;
       await sleep(retryDelayMs(attempt));
@@ -227,6 +237,7 @@ export async function chat(
       latencyMs: Date.now() - startedAt,
       error: `读响应体: ${(e as Error).message.slice(0, 300)}`,
     });
+    if (signal?.aborted) throw e; // 调用方中止：原样上抛
     if (isAbortLike(e)) throw timeoutErrorOf(config);
     throw e;
   }

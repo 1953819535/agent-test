@@ -205,7 +205,8 @@ const runCommandTool: Tool = {
   async execute(args, ctx) {
     const command = String(args.command ?? "").trim();
     if (!command) return "错误：command 不能为空";
-    const timeoutSec = Math.min(300, Math.max(5, Number(args.timeoutSec ?? 60)));
+    // 防非数字输入（"60s"/"两分钟"）产生 NaN：NaN 会穿过 clamp，NaN*1000 传给 exec 抛 ERR_OUT_OF_RANGE
+    const timeoutSec = Math.min(300, Math.max(5, Number(args.timeoutSec) || 60));
 
     let stdout = "";
     let stderr = "";

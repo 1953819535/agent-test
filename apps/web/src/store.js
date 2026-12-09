@@ -50,6 +50,8 @@ export async function openSession(id) {
   // 切会话时收起执行面板；历史轨迹由消息旁的"运行胶囊"按需打开
   store.panelOpen = false;
   store.panelTrace = null;
+  // 会话有运行在途（刷新后回到本页 / 切到在途会话）：自动 attach 恢复观看
+  if (data.busy) await attachSession(id);
   return true;
 }
 export function newSession() {
@@ -182,11 +184,16 @@ export async function approve(callId, ok, always) {
   }
 }
 
-/** 手动停止当前执行：断开 SSE → 服务端感知 clientGone → 下一轮边界协作式取消 */
-export function stopRun() {
+/** 手动停止当前执行：调服务端 stop API（轮边界协作取消），断开连接不取消 */
+export async function stopRun() {
   if (!store.pending || !activeRun) return;
   if (store.live) store.live.status = "停止中…（本轮完成后生效）";
-  activeRun.abort();
+  try {
+    await api.stopSession(activeSessionId ?? store.currentSessionId);
+    // 服务端会在轮边界取消并以 answer 事件下发"（任务已取消）"，流正常收尾
+  } catch {
+    activeRun.abort(); // stop API 失败（网络/会话失效）时兜底断开
+  }
 }
 
 /** 目录路径 → 末段短名（浏览器里没有 node 的 path 模块） */
@@ -248,6 +255,21 @@ function applyTraceEvent(tree, ev) {
       tree.index[row.id] = row;
       break;
     }
+    case "text": {
+      // 模型边干活边写的正文（旁白）：活动流里的普通文本块，不折叠
+      const row = {
+        id: `text-${agentId}-${ev.round}`,
+        kind: "text",
+        text: ev.text || "",
+        agentId,
+        depth,
+        open: false,
+        children: [],
+      };
+      base.push(row);
+      tree.index[row.id] = row;
+      break;
+    }
     case "tool_call": {
       const row = {
         id: ev.callId,
@@ -273,8 +295,9 @@ function applyTraceEvent(tree, ev) {
         row.state = ev.ok ? "ok" : "error";
         row.latencyMs = ev.latencyMs;
         row.resultText = ev.text || "";
-        // 策略拒绝（只读禁用/用户未批准）不是故障：摘要栏单独计数，不混进"失败"
-        row.policy = /^(错误：当前处于只读模式|用户未批准)/.test(ev.text || "");
+        // 策略拒绝（只读禁用/用户未批准）不是故障：摘要栏单独计数，不混进"失败"。
+        // 新事件读结构化 code；正则只作旧轨迹（无 code 字段）回退
+        row.policy = ev.code === "policy" || /^(错误：当前处于只读模式|用户未批准)/.test(ev.text || "");
       }
       break;
     }
@@ -304,17 +327,31 @@ function rowsFromTrace(events) {
   return tree;
 }
 
-/** 发送一条消息：SSE 流式执行，过程写入用户消息的 trace，完成后转成正式消息 */
-let activeRun = null; // 当前执行中的 AbortController（停止按钮用，放模块级避免 reactive 代理）
+/**
+ * 一条 SSE 流的完整消费过程：发起（message）或观看（attach）共用。
+ * 事件写入 tree（响应式，驱动实时面板），结束后把最终答复转成正式消息。
+ *
+ * 刷新不中断的关键：运行归属服务端。发起连接断开不影响运行；
+ * 刷新后 openSession 检测到 busy → attachSession 重连，服务端回放已产生的事件再续流。
+ */
+let activeRun = null; // 当前观看流的 AbortController（兜底断开用，放模块级避免 reactive 代理）
+let activeSessionId = null;
 
-export async function sendMessage(text) {
-  if (store.pending || !text) return;
+async function streamRun({ sessionId, message }) {
   store.pending = true;
-  // 过程轨迹直接挂在用户消息上：执行中 store.live.tree 引用同一个树实时渲染，
-  // 结束后 store.live 置空，轨迹自然留在消息里供回看（刷新后由服务端 trace 还原）
-  const userMsg = { role: "user", content: text, trace: newTree(true) };
-  store.messages.push(userMsg);
-  store.live = { status: "进行中…", error: "", answer: "", tree: userMsg.trace };
+  const rawTree = newTree(true);
+  let attachTarget = null;
+  if (message) {
+    // 过程轨迹直接挂在用户消息上：执行中 store.live.tree 引用同一个树实时渲染，
+    // 结束后 store.live 置空，轨迹自然留在消息里供回看
+    const userMsg = { role: "user", content: message, trace: rawTree };
+    store.messages.push(userMsg);
+  } else {
+    // attach：树挂到在途的那条用户消息上（服务端 history 里它已存在），替换打开页面时的快照
+    attachTarget = [...store.messages].reverse().find((m) => m.role === "user") ?? null;
+    if (attachTarget) attachTarget.trace = rawTree;
+  }
+  store.live = { status: "进行中…", error: "", answer: "", tree: rawTree };
   // 关键：后续事件必须经 store.live.tree 这个响应式代理写入——直接改原始对象不会触发界面更新
   // （Vue 3 的 reactive 靠 Proxy 拦截；绕过代理的写入对组件不可见）
   const tree = store.live.tree;
@@ -322,29 +359,28 @@ export async function sendMessage(text) {
   if (!isNarrowScreen()) openRunPanel(tree);
   const controller = new AbortController();
   activeRun = controller;
+  activeSessionId = sessionId;
   let answer = "";
 
   try {
-    const res = await api.chatStream(
-      { message: text, sessionId: store.currentSessionId },
-      controller.signal,
-    );
+    const res = await api.chatStream(message ? { message, sessionId } : { sessionId }, controller.signal);
 
     if (!res.ok || !res.body) {
       const data = await res.json().catch(() => ({}));
-      if (res.status === 404 && store.currentSessionId) {
+      if (res.status === 404 && sessionId) {
         setSession(null); // 服务端重启或会话被删：自动转新会话，提示重发
-        throw new Error("会话已失效（服务重启或已删除），已自动新建会话，请重新发送");
+        throw new Error("会话已失效（服务重启或已删除），请重新发送或新建会话");
       }
       throw new Error(data.error || `HTTP ${res.status}`);
     }
 
-    let sessionId = store.currentSessionId;
+    let sid = sessionId;
 
     for await (const ev of sseEvents(res)) {
       switch (ev.type) {
         // 过程事件统一走 reducer（与回看还原同一套逻辑）
         case "thinking":
+        case "text":
         case "tool_call":
         case "tool_result":
         case "confirm_request":
@@ -355,7 +391,7 @@ export async function sendMessage(text) {
           // 服务端在建/定位会话后立即下发 id：即便本轮被中断（done 不会到达），
           // 下一条消息也能续上同一个会话（此前中断后"继续"会开新会话、上下文丢失）
           if (ev.sessionId) {
-            sessionId = ev.sessionId;
+            sid = ev.sessionId;
             setSession(ev.sessionId);
           }
           break;
@@ -368,7 +404,7 @@ export async function sendMessage(text) {
           store.live.error = ev.message || "未知错误";
           break;
         case "done":
-          if (ev.sessionId) sessionId = ev.sessionId;
+          if (ev.sessionId) sid = ev.sessionId;
           break;
       }
     }
@@ -391,11 +427,11 @@ export async function sendMessage(text) {
     }
     tree.live = false; // 运行结束：调用方按"历史轨迹"渲染胶囊（实时/回看形态一致）
     store.live = null;
-    setSession(sessionId);
+    setSession(sid);
     void loadSessions();
   } catch (e) {
     if (e?.name === "AbortError") {
-      // 用户主动停止：服务端在轮边界记录 cancelled，本地补一条说明（文案与服务端一致）
+      // 本地主动断开（停止 API 失败的兜底路径）：本地补一条说明（文案与服务端一致）
       store.messages.push({ role: "assistant", content: "（任务已取消）" });
     } else {
       store.messages.push({
@@ -409,5 +445,18 @@ export async function sendMessage(text) {
   } finally {
     store.pending = false;
     activeRun = null;
+    activeSessionId = null;
   }
+}
+
+/** 发送一条消息：服务端发起运行，本连接作为第一个观看者 */
+export function sendMessage(text) {
+  if (store.pending || !text) return;
+  return streamRun({ sessionId: store.currentSessionId, message: text });
+}
+
+/** 恢复观看一个正在运行的会话（刷新后 / 切回在途会话）：服务端回放已产生的事件后续流 */
+export function attachSession(sessionId) {
+  if (store.pending || !sessionId) return;
+  return streamRun({ sessionId, message: null });
 }

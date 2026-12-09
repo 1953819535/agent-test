@@ -7,10 +7,12 @@
  *   - 同会话并发请求返回 409；重启失忆（Step B 做文件持久化）
  *
  * API：
- *   POST   /api/chat/stream     SSE：逐事件推送执行过程（round/tool_call/tool_result/answer/done/error）
+ *   POST   /api/chat/stream     SSE：逐事件推送执行过程（round/tool_call/tool_result/answer/done/error）；
+ *                               只带 sessionId 不带 message = attach 观看模式（回放后续流）
+ *   POST   /api/sessions/:id/stop  显式停止当前运行（轮边界协作取消；断开连接不取消）
  *   GET    /api/sessions        会话列表（按最近更新排序，含各自工作区）
  *   POST   /api/sessions        { workspaceDir? } 显式创建会话（白名单校验失败返回 400）
- *   GET    /api/sessions/:id    某会话的展示消息（只含 user/assistant 文本）
+ *   GET    /api/sessions/:id    某会话的展示消息（只含 user/assistant 文本，含 busy）
  *   DELETE /api/sessions/:id    删除会话（删除前落盘快照）
  *   GET    /api/roots           工作区白名单（前端新建会话弹窗的提示数据源）
  *
@@ -35,6 +37,7 @@ import {
   runWithLogSession,
   setLogSession,
   tools,
+  type AgentEvent,
   type AgentMode,
   type ChatMessage,
   type Sandbox,
@@ -75,6 +78,12 @@ const APPROVAL_TIMEOUT_MS = 120_000; // 超时自动拒绝，防止会话永久�
 setLogSession("server"); // 启动期的日志标记为 server
 logEvent("server_start", { port: PORT, mode: agentMode });
 
+/** 一个 SSE 观看连接：send 推事件，finish 结束连接并解除注册 */
+interface SessionWatcher {
+  send: (e: unknown) => void;
+  finish: () => void;
+}
+
 /** 一个会话 = 一份模型上下文 + 元信息 + 自己的工作区（沙箱） */
 interface Session {
   id: string;
@@ -86,6 +95,13 @@ interface Session {
   workspaceDir: string; // 该会话所有文件/命令操作的根目录（已过白名单校验）
   sandbox: Sandbox;
   allowedTools: Set<string>; // 会话级免批准工具清单（用户点过"本会话允许"的危险工具）
+  // —— 运行期状态（刷新不中断：运行归属服务端，浏览器只是观看者）——
+  cancelRequested: boolean; // 显式停止标志（stop API 置位，轮边界生效）；断开连接不置位
+  runAbort: AbortController | null; // 当前运行的在途中止控制器：stop 时 abort 正在生成的 LLM 请求
+  runEvents: AgentEvent[]; // 当前运行的完整事件缓冲（含 answer）：attach 重放的数据源
+  watchers: Set<SessionWatcher>; // 正在观看本次运行的所有 SSE 连接（发起连接也是观看者）
+  runDone: Promise<void> | null; // 运行结束信号：attach 连接等它收尾
+  resolveRunDone: (() => void) | null;
 }
 
 const sessions = new Map<string, Session>();
@@ -106,11 +122,30 @@ function createSession(workspaceDir?: string): Session {
     workspaceDir: dir,
     sandbox: createSandbox(dir),
     allowedTools: new Set(),
+    cancelRequested: false,
+    runAbort: null,
+    runEvents: [],
+    watchers: new Set(),
+    runDone: null,
+    resolveRunDone: null,
   };
   sessions.set(s.id, s);
   setLogSession(s.id); // 兜底：无 ALS 上下文时（启动期等）按会话归属
   runWithLogSession(s.id, () => logEvent("session_created", { workspaceDir: dir }));
   return s;
+}
+
+/** 给所有观看连接广播一个事件（不结束连接；结束用 finishWatchers） */
+function broadcast(session: Session, event: unknown): void {
+  for (const w of [...session.watchers]) w.send(event);
+}
+
+/** 运行结束：给所有观看连接补发结束事件并关闭连接 */
+function finishWatchers(session: Session, endEvent: unknown): void {
+  for (const w of [...session.watchers]) {
+    w.send(endEvent);
+    w.finish();
+  }
 }
 
 /**
@@ -212,24 +247,26 @@ async function readBody(
   return body;
 }
 
-/** 读取并校验聊天请求体（/api/chat/stream 专用）；不合法时已直接回错并返回 null */
+/** 读取并校验聊天请求体（/api/chat/stream 专用）；不合法时已直接回错并返回 null。
+ *  message 为空但带 sessionId = attach 观看模式（刷新后恢复观看，不发起新运行） */
 async function readChatBody(
   req: http.IncomingMessage,
   res: http.ServerResponse,
-): Promise<{ message: string; sessionId?: string; workspaceDir?: string } | null> {
+): Promise<{ message: string | null; sessionId?: string; workspaceDir?: string } | null> {
   const body = await readBody(req, res);
   if (body === null) return null;
   try {
     const parsed = JSON.parse(body);
-    const message = String(parsed.message ?? "").trim();
-    if (!message) {
-      sendJson(res, 400, { error: "message 不能为空" });
+    const message = typeof parsed.message === "string" ? parsed.message.trim() : "";
+    const sessionId = parsed.sessionId ? String(parsed.sessionId) : undefined;
+    if (!message && !sessionId) {
+      sendJson(res, 400, { error: "message 不能为空（或提供 sessionId 进入观看模式）" });
       return null;
     }
     return {
-      message,
+      message: message || null,
       // 仅在本次请求新建会话时生效；已有会话的工作区在创建时就定死了，不接受中途切换
-      sessionId: parsed.sessionId ? String(parsed.sessionId) : undefined,
+      sessionId,
       workspaceDir: parsed.workspaceDir ? String(parsed.workspaceDir) : undefined,
     };
   } catch {
@@ -344,11 +381,12 @@ async function handleCreateSession(
 /**
  * SSE 流式聊天：执行过程（轮次/工具调用/结果）实时推送给前端。
  *
- * 要点：
- *   - 一旦发出 200 + text/event-stream，后续错误只能以 {"type":"error"} 事件表达
- *   - 心跳注释帧（": ping"）防空闲断连
- *   - 客户端断开：res "close"（未正常 end）→ 协作式取消，下一轮边界不再继续
- *   - 并行工具的结果按完成顺序推送，前端用 callId 配对
+ * 运行归属服务端（刷新不中断）：
+ *   - 浏览器断开（刷新/关标签页）只解除观看，运行继续；取消走显式 stop API
+ *   - attach 模式（只带 sessionId）：先回放 runEvents 已积累的事件，再续上实时流——
+ *     回放与注册 watcher 之间无 await，单线程下不会漏事件
+ *   - 一旦发出 200 + text/event-stream，错误只能以 {"type":"error"} 事件表达
+ *   - 心跳注释帧（": ping"）防空闲断连；并行工具的结果按完成顺序推送，前端用 callId 配对
  */
 async function handleChatStream(
   req: http.IncomingMessage,
@@ -360,12 +398,11 @@ async function handleChatStream(
 
   const session = locateSession(sessionId, workspaceDir, res);
   if (!session) return;
-  if (session.busy) {
+
+  const isRun = message !== null;
+  if (isRun && session.busy) {
     return void sendJson(res, 409, { error: "该会话上一轮还在处理中，请稍候" });
   }
-
-  session.busy = true;
-  setLogSession(session.id);
 
   res.writeHead(200, {
     "Content-Type": "text/event-stream; charset=utf-8",
@@ -374,13 +411,6 @@ async function handleChatStream(
     "X-Accel-Buffering": "no", // 将来挂反代时防止缓冲
   });
 
-  const send = (event: unknown): void => {
-    try {
-      res.write(`data: ${JSON.stringify(event)}\n\n`);
-    } catch {
-      // 连接已断，忽略写入错误
-    }
-  };
   const heartbeat = setInterval(() => {
     try {
       res.write(": ping\n\n");
@@ -388,38 +418,79 @@ async function handleChatStream(
       // 忽略
     }
   }, 15_000);
-
-  // 会话 id 在流开始时立即下发：若本轮在 done 之前被中断（用户点停止/断开），
-  // done 不会到达前端——此前前端就永远拿不到新会话 id，下一条消息会被当成新会话，
-  // "继续"因此丢失上下文。这里先发一条 session 事件，前端收到即持久化。
-  send({ type: "session", sessionId: session.id });
-
-  // 只认"响应被提前关闭"（writableEnded=false）；正常结束时 end() 后 close 也会触发
-  let clientGone = false;
-  res.on("close", () => {
-    if (!res.writableEnded) {
-      clientGone = true;
-      // 断开的会话不应继续等待批准：立即按拒绝处理，让在途轮次尽快收尾，
-      // 否则 session.busy 会卡到 120s 审批超时，用户"继续"会被 409 挡住
-      for (const [callId, entry] of pendingApprovals) {
-        if (entry.sessionId === session.id) {
-          pendingApprovals.delete(callId);
-          entry.resolve(false);
+  const self: SessionWatcher = {
+    send: (e) => {
+      try {
+        res.write(`data: ${JSON.stringify(e)}\n\n`);
+      } catch {
+        // 连接已断，忽略写入错误
+      }
+    },
+    finish: () => {
+      clearInterval(heartbeat);
+      session.watchers.delete(self);
+      if (!res.writableEnded) {
+        try {
+          res.end();
+        } catch {
+          // 忽略
         }
       }
-      runWithLogSession(session.id, () =>
-        logEvent("client_disconnect", { sessionId: session.id }),
-      );
+    },
+  };
+  // 断开（刷新/关标签页/网络抖动）只解除观看：运行归属服务端，继续跑完。
+  // finish 同时关闭服务端侧 res——旧连接彻底释放，新 attach 连接不被代理层排队阻塞
+  res.on("close", () => self.finish());
+
+  if (!isRun) {
+    // —— attach 观看模式 ——
+    session.watchers.add(self);
+    // 回放当前（或刚刚结束的）运行的全部事件：回放与注册 watcher 之间无 await，
+    // 单线程下不会漏事件，也不会与 live 推送重复
+    for (const e of session.runEvents) self.send(e);
+    if (session.busy) {
+      // 运行仍在进行：等结束广播统一收尾（done + finish 本连接）
+      await session.runDone;
+      return;
     }
+    // 运行已结束（竞态窗口：openSession 读到 busy=true 后运行恰好完成）
+    self.send({ type: "done", sessionId: session.id });
+    self.finish();
+    return;
+  }
+
+  // —— 发起新运行 ——
+  session.busy = true;
+  session.cancelRequested = false;
+  session.runEvents = [];
+  // 上一运行的观看者正常情况下已全部收尾；真有残留（异常路径漏 finish）时
+  // 直接调 finish() 收尾其连接与心跳定时器——clear() 只丢引用，会泄漏
+  for (const w of [...session.watchers]) w.finish();
+  session.watchers.clear();
+  session.runDone = new Promise((r) => {
+    session.resolveRunDone = r;
   });
+  const abort = new AbortController(); // 在途中止：stop API 时 abort 正在生成的 LLM 请求
+  session.runAbort = abort;
+  session.watchers.add(self);
+  // 会话 id 在流开始时立即下发：若本轮中断（断开/刷新），done 不会到达前端——
+  // 此前前端就永远拿不到新会话 id，"继续"因此丢失上下文。先发一条 session 事件，前端收到即持久化。
+  self.send({ type: "session", sessionId: session.id });
 
   console.log(`\n[流式 ${session.id}] [用户] ${message}`);
   try {
     // 用 ALS 固定会话归属：并发会话的日志不会互相串台（setLogSession 只是兜底）
     await runWithLogSession(session.id, () =>
       runAgent(config, session.history, message, {
-        onEvent: (e) => send(e),
-        shouldStop: () => clientGone,
+        // 事件同时进缓冲（attach 回放源）与观看连接（fan-out）；answer 也在其中
+        onEvent: (e) => {
+          session.runEvents.push(e);
+          for (const w of session.watchers) w.send(e);
+        },
+        // 取消只由显式 stop API 触发；浏览器断开不影响运行
+        shouldStop: () => session.cancelRequested,
+        // 在途中止信号：stop API abort 后，正在生成的 LLM 请求立即中断（不再等本轮生成完）
+        signal: abort.signal,
         mode: agentMode,
         sandbox: session.sandbox,
         allowedTools: session.allowedTools,
@@ -443,20 +514,43 @@ async function handleChatStream(
     );
     session.updatedAt = Date.now();
     if (!session.title) session.title = message.replace(/\s+/g, " ").slice(0, 30);
-    send({ type: "done", sessionId: session.id });
-    res.end();
+    // done 统一由 finally 的 finishWatchers 广播（成功与出错路径都以 done 收尾）
   } catch (err) {
     console.error("[流式出错]", err);
-    send({
+    broadcast(session, {
       type: "error",
       message: err instanceof Error ? err.message : String(err),
       sessionId: session.id,
     });
-    res.end();
   } finally {
-    clearInterval(heartbeat);
     session.busy = false;
+    session.cancelRequested = false;
+    session.runAbort = null;
+    // 事件缓冲只服务于"运行中"的 attach 回放；运行结束轨迹已挂在 userMsg.trace 上，
+    // 留着 runEvents 是纯内存常驻（整轮 stdout 都在里面），释放
+    session.runEvents = [];
+    finishWatchers(session, { type: "done", sessionId: session.id });
+    session.resolveRunDone?.();
   }
+}
+
+/** 显式停止会话当前运行：置取消标志（轮边界生效）并立即拒绝挂起审批 */
+function handleStopSession(res: http.ServerResponse, sessionId: string): void {
+  const s = sessions.get(sessionId);
+  if (s?.busy) {
+    s.cancelRequested = true;
+    // 中止在途的 LLM 请求：点停止不再等本轮生成完（历史最长的 300s 超时）
+    s.runAbort?.abort();
+    // 挂起的批准不再等：立即按拒绝处理，让在途轮次尽快走到取消出口
+    for (const [callId, entry] of pendingApprovals) {
+      if (entry.sessionId === s.id) {
+        pendingApprovals.delete(callId);
+        entry.resolve(false);
+      }
+    }
+    runWithLogSession(s.id, () => logEvent("stop_requested", { sessionId: s.id }));
+  }
+  return void sendJson(res, 200, { ok: true });
 }
 
 /** 请求分发：所有 handler 都从这里走，统一接住异步异常（否则 unhandledRejection 会把进程带崩） */
@@ -495,6 +589,10 @@ async function handleRequest(
   }
 
   const sessionMatch = p.match(/^\/api\/sessions\/([a-zA-Z0-9_-]+)$/);
+  const stopMatch = p.match(/^\/api\/sessions\/([a-zA-Z0-9_-]+)\/stop$/);
+  if (stopMatch && req.method === "POST") {
+    return void handleStopSession(res, stopMatch[1]);
+  }
   if (sessionMatch && req.method === "GET") {
     const s = sessions.get(sessionMatch[1]);
     if (!s) return void sendJson(res, 404, { error: "会话不存在" });
@@ -502,6 +600,7 @@ async function handleRequest(
       id: s.id,
       title: s.title || "(未命名)",
       workspaceDir: s.workspaceDir,
+      busy: s.busy, // 前端据此在刷新后自动 attach 恢复观看
       messages: displayMessages(s),
     });
   }
@@ -572,11 +671,13 @@ function lanUrls(): string[] {
   return urls;
 }
 
-// Ctrl+C 退出前把所有会话的完整轨迹落盘，避免内存会话随进程消失
+// Ctrl+C 退出前把所有会话的完整轨迹落盘，避免内存会话随进程消失。
+// 与 DELETE 路径同一瘦身（snapshotHistory 剥掉 trace/hidden）：裸写 s.history 会让
+// snapshot 占据日志的大头（此前实测 475KB/771KB）
 process.on("SIGINT", () => {
   for (const s of sessions.values()) {
     setLogSession(s.id);
-    logEvent("history_snapshot", { sessionId: s.id, title: s.title, history: s.history });
+    logEvent("history_snapshot", { sessionId: s.id, title: s.title, history: snapshotHistory(s.history) });
   }
   process.exit(0);
 });

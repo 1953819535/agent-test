@@ -170,38 +170,6 @@ header h1 {
   color: #c0392b;
 }
 
-/* —— “思考中”三点动画 —— */
-.typing {
-  display: flex;
-  gap: 5px;
-  padding: 14px 16px;
-}
-.typing span {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #9aa7c9;
-  animation: blink 1.2s infinite;
-}
-.typing span:nth-child(2) {
-  animation-delay: 0.2s;
-}
-.typing span:nth-child(3) {
-  animation-delay: 0.4s;
-}
-@keyframes blink {
-  0%,
-  80%,
-  100% {
-    opacity: 0.25;
-    transform: translateY(0);
-  }
-  40% {
-    opacity: 1;
-    transform: translateY(-3px);
-  }
-}
-
 footer {
   padding: 14px 20px 16px;
 }
@@ -833,8 +801,18 @@ footer textarea::placeholder {
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
-  max-height: 240px;
-  overflow-y: auto;
+  max-height: 240px;  overflow-y: auto;
+}
+
+/* —— 旁白：模型边干活边写的正文，平铺展示不折叠 —— */
+.narrate {
+  margin: 2px 6px 2px 32px;
+  padding: 4px 8px;
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 /* —— 批准框：来源标签 + 参数预览 + 操作按钮 —— */
@@ -1405,7 +1383,6 @@ footer textarea:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .typing span,
   .spinner {
     animation: none;
   }

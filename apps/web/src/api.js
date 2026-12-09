@@ -29,6 +29,8 @@ export const api = {
   /** always：批准弹窗勾选"本会话允许此工具"时带的工具名 */
   approve: (callId, approved, always) => post("/api/approve", { callId, approved, always }),
   chatStream: (body, signal) => post("/api/chat/stream", body, signal),
+  /** 显式停止当前运行（断开连接不会取消，取消只走这里） */
+  stopSession: (id) => post(`/api/sessions/${id}/stop`),
 };
 
 /**

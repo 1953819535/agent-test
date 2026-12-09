@@ -105,18 +105,23 @@ export async function buildLogReport(days = 1): Promise<string> {
     const k = str(t.exit) || "?";
     exitCount.set(k, (exitCount.get(k) ?? 0) + 1);
   }
-  const abnormal = turns.filter((t) => str(t.exit) && str(t.exit) !== "finish").length;
-  // 协议纠偏次数：模型"只表态不干活"的频率——agent 行为质量的核心指标
-  const corrections = byType("protocol_correction").length;
+  const abnormal = turns.filter((t) => str(t.exit) && str(t.exit) !== "stop").length;
+  // 目标校验（防"只表态不行动"）的运行情况：判定次数 / 未通过 / 续跑次数
+  const continuations = byType("goal_continuation").length;
+  const goalVerifyRuns = byType("goal_verify_result").length;
+  const goalVerifyFails = events.filter(
+    (e) => e.type === "goal_verify_result" && e.passed === false,
+  ).length;
 
   // —— 工具统计（成功率 / 热点 / 错误样本）——
   const toolStats = new Map<
     string,
     { calls: number; errors: number; latencies: number[] }
   >();
-  // 策略拒绝（只读模式禁用 / 用户未批准）不是故障：分开统计，避免污染成功率与错误样本
+  // 策略拒绝（只读模式禁用 / 用户未批准）不是故障：分开统计，避免污染成功率与错误样本。
+  // 新事件带结构化 code:"policy"；正则只作旧日志（无 code 字段）的回退
   const isPolicyReject = (e: LogEvent): boolean =>
-    /^(错误：当前处于只读模式|用户未批准)/.test(str(e.resultPreview));
+    e.code === "policy" || /^(错误：当前处于只读模式|用户未批准)/.test(str(e.resultPreview));
   for (const e of toolResults) {
     const name = str(e.tool) || "?";
     const s = toolStats.get(name) ?? { calls: 0, errors: 0, latencies: [] };
@@ -147,11 +152,11 @@ export async function buildLogReport(days = 1): Promise<string> {
   );
   lines.push(
     `出口分布：${[...exitCount.entries()].map(([k, v]) => `${k} ${v}`).join(" | ") || "（无）"}` +
-      `（finish=正常完成，其余为非正常出口）`,
+      `（stop=自然收尾，其余为非正常出口）`,
   );
   lines.push(
-    `协议纠偏 ${corrections} 次` +
-      (turns.length ? `（平均每完成轮次 ${(corrections / turns.length).toFixed(1)} 次）` : ""),
+    `目标校验：判定 ${goalVerifyRuns} 次（未通过 ${goalVerifyFails}），续跑 ${continuations} 次` +
+      (turns.length ? `（续跑/完成轮次 ${(continuations / turns.length).toFixed(2)}）` : ""),
   );
   lines.push(
     `LLM 调用 ${llmCalls.length} 次（失败 ${llmFail}），平均延迟 ${avg(llmLatencies)}ms，最大 ${Math.max(0, ...llmLatencies)}ms`,
