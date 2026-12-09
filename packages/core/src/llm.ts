@@ -25,8 +25,10 @@ export interface ToolCall {
 }
 
 /**
- * 回看轨迹事件：一次 agent 运行的过程记录（轮次/思考/工具调用/结果/批准请求），
+ * 回看轨迹事件：一次 agent 运行的过程记录（思考/工具调用/结果/批准请求），
  * 完整轨迹挂在触发本次运行的那条用户消息上。仅本地数据，发 API 前剥掉。
+ *
+ * 不含轮次事件（对齐 ZCode：过程按活动流展示，轮数只在 summary 统计里出现）。
  *
  * 归属字段（子 agent 引入）：多层级事件混在同一条轨迹里时，前端靠它们还原任务树——
  *   agentId      事件由哪个 agent 实例产生（根 = "root"）
@@ -35,7 +37,7 @@ export interface ToolCall {
  * 三个字段都是可选的：旧轨迹没有它们，前端按"根层"处理。
  */
 export interface TraceItem {
-  type: "round" | "tool_call" | "tool_result" | "confirm_request" | "thinking" | "summary";
+  type: "tool_call" | "tool_result" | "confirm_request" | "thinking" | "summary";
   text: string;
   round?: number;
   callId?: string;

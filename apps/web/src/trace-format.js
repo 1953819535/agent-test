@@ -63,13 +63,13 @@ export function agentLabel(agentId) {
   return m ? `子 Agent #${m[1]}` : "主 Agent";
 }
 
-/** 一次运行的摘要统计：右侧面板头部与对话内的"运行胶囊"共用，保证两处数字一致 */
+/** 一次运行的摘要统计：右侧面板头部与对话内的"运行胶囊"共用，保证两处数字一致。
+ *  轮数只来自服务端 summary 事件（活动流里没有轮次行可数），收尾前为 null（不显示） */
 export function runStats(tree) {
   const rows = tree ? Object.values(tree.index || {}) : [];
   const tools = rows.filter((r) => r.kind === "tool");
-  const rootRounds = rows.filter((r) => r.kind === "round" && !r.depth).length;
   return {
-    rounds: tree?.summary?.rounds ?? rootRounds,
+    rounds: tree?.summary?.rounds ?? null,
     tools: tools.length,
     spawned: tools.filter((r) => r.tool === "spawn_agent").length,
     failed: tools.filter((r) => r.state === "error" && !r.policy).length,

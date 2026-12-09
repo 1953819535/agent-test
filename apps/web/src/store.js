@@ -201,32 +201,26 @@ export function activeWorkspace() {
 }
 
 /**
- * 轨迹树：把扁平事件流还原成"轮次 → 工具 → 子 agent"的层级结构。
+ * 轨迹树：把扁平事件流还原成 ZCode 式的"活动流"——不按轮次分组，
+ * 思考块与工具卡片按发生顺序平铺；spawn_agent 调用行下挂子 agent 自己的活动流。
+ * 轮数不逐轮展示，只在 summary 统计里出现（服务端收尾时发一次）。
  *
- *   rows     根层行（轮次行 / 无轮次的工具行）
+ *   rows     活动流行（思考 / 工具调用，按发生顺序）
  *   index    行 id → 行对象（tool_result / confirm_request 按 callId O(1) 配对）
- *   roundOf  agentId → 该 agent 当前轮次行（工具与思考挂在它下面）
  *   summary  运行级统计（服务端 summary 事件）
  *   version  每次事件 +1：供 watch 触发滚动等副作用（树是深层嵌套数组，length 不可靠）
  *
  * 层级规则：事件带 parentCallId → 挂到那次 spawn_agent 调用行的 children（子 agent 事件）；
- * 不带 → 根层。同一 agent 内，工具/思考行挂到它当前轮次行下，轮次行本身挂到所在层。
+ * 不带 → 根层。
  */
 function newTree(live) {
-  return { rows: [], index: {}, roundOf: {}, summary: null, version: 0, live };
+  return { rows: [], index: {}, summary: null, version: 0, live };
 }
 
 /** 事件落到哪个列表：子 agent 事件 → spawn 调用行的 children；根层 → rows */
 function baseList(tree, ev) {
   if (!ev.parentCallId) return tree.rows;
   return tree.index[ev.parentCallId]?.children ?? tree.rows;
-}
-
-/** 轮次里有没有"不能被折叠掉"的东西：失败、待批准、已拒绝、还在跑 */
-function roundHoldsAttention(row) {
-  return row.children.some(
-    (c) => c.kind === "tool" && ["error", "confirm", "rejected", "pending"].includes(c.state),
-  );
 }
 
 /**
@@ -238,29 +232,8 @@ function applyTraceEvent(tree, ev) {
   const agentId = ev.agentId ?? "root";
   const depth = ev.depth ?? 0;
   const base = baseList(tree, ev);
-  // 工具/思考行归属该 agent 当前轮次；轮次行本身归属所在层
-  const list = () => tree.roundOf[agentId]?.children ?? base;
 
   switch (ev.type) {
-    case "round": {
-      // 新轮开始 → 上一轮自动收起：面板始终只展开"正在发生"的那一轮，一眼看清当前状态
-      const prev = tree.roundOf[agentId];
-      if (prev) prev.open = roundHoldsAttention(prev);
-      // id 必须带 agentId：子 agent 的轮次从 1 重新编号，与父级撞 key 会让 Vue 渲染错乱
-      const row = {
-        id: `round-${agentId}-${ev.round}`,
-        kind: "round",
-        round: ev.round,
-        agentId,
-        depth,
-        open: true,
-        children: [],
-      };
-      base.push(row);
-      tree.index[row.id] = row;
-      tree.roundOf[agentId] = row;
-      break;
-    }
     case "thinking": {
       const row = {
         id: `think-${agentId}-${ev.round}`,
@@ -271,7 +244,7 @@ function applyTraceEvent(tree, ev) {
         open: false,
         children: [],
       };
-      list().push(row);
+      base.push(row);
       tree.index[row.id] = row;
       break;
     }
@@ -290,7 +263,7 @@ function applyTraceEvent(tree, ev) {
         open: false,
         children: [],
       };
-      list().push(row);
+      base.push(row);
       tree.index[row.id] = row;
       break;
     }
@@ -328,10 +301,6 @@ function applyTraceEvent(tree, ev) {
 function rowsFromTrace(events) {
   const tree = newTree(false);
   for (const ev of events || []) applyTraceEvent(tree, ev);
-  // 回看默认全部收起，只留"需要你注意"的轮次（失败 / 待批准）
-  for (const row of Object.values(tree.index)) {
-    if (row.kind === "round") row.open = roundHoldsAttention(row);
-  }
   return tree;
 }
 
@@ -375,7 +344,6 @@ export async function sendMessage(text) {
     for await (const ev of sseEvents(res)) {
       switch (ev.type) {
         // 过程事件统一走 reducer（与回看还原同一套逻辑）
-        case "round":
         case "thinking":
         case "tool_call":
         case "tool_result":

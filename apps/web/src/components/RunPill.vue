@@ -23,7 +23,8 @@ const running = computed(() => props.live && !props.trace.summary);
       <template v-else>{{ stats.failed ? "!" : "✓" }}</template>
     </span>
     <span class="run-label">执行过程</span>
-    <span class="run-meta">{{ stats.rounds }} 轮 · {{ stats.tools }} 工具</span>
+    <span v-if="stats.rounds != null" class="run-meta">{{ stats.rounds }} 轮 · {{ stats.tools }} 工具</span>
+    <span v-else class="run-meta">{{ stats.tools }} 工具</span>
     <span v-if="stats.spawned" class="run-meta spawn">{{ stats.spawned }} 子 Agent</span>
     <span v-if="stats.failed" class="run-meta bad">{{ stats.failed }} 失败</span>
     <span v-if="stats.rejected" class="run-meta">{{ stats.rejected }} 拒绝</span>

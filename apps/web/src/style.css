@@ -576,62 +576,6 @@ footer textarea::placeholder {
   padding: 2px 0 4px;
 }
 
-/* —— 轮次：可折叠分组，摘要说清这一轮干了多少活 —— */
-.round {
-  border-top: 1px solid var(--border);
-}
-
-.round:first-child {
-  border-top: none;
-}
-
-.round-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 10px;
-  cursor: pointer;
-  user-select: none;
-  list-style: none;
-  color: var(--muted);
-}
-
-.round-head::-webkit-details-marker {
-  display: none;
-}
-
-.round-head::before {
-  content: "▸";
-  font-size: 9px;
-  transition: transform 0.15s;
-}
-
-.round[open] > .round-head::before {
-  transform: rotate(90deg);
-}
-
-.round-head:hover {
-  background: rgba(28, 35, 51, 0.03);
-}
-
-.r-no {
-  font-family: var(--mono);
-  font-weight: 600;
-  font-size: 11.5px;
-  color: var(--text);
-}
-
-.r-meta {
-  margin-left: auto;
-  font-family: var(--mono);
-  font-size: 10.5px;
-}
-
-.r-meta .bad {
-  color: var(--err);
-  font-weight: 600;
-}
-
 .rows {
   display: flex;
   flex-direction: column;

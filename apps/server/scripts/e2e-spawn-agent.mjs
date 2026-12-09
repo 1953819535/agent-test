@@ -145,7 +145,10 @@ checks.push([
   "根层事件标 root 且无 parentCallId",
   events.filter((e) => e.agentId === "root" && e.type !== "summary").every((e) => e.parentCallId === undefined),
 ]);
-checks.push(["子 agent 轮次事件已上抛（任务树需要）", events.some((e) => e.type === "round" && e.depth === 1)]);
+checks.push([
+  "子 agent 过程事件已上抛（任务树需要）：工具结果带归属标签",
+  events.some((e) => e.type === "tool_result" && e.depth === 1 && e.parentCallId === "call_root_1"),
+]);
 checks.push([
   "子级 answer/summary 不上抛（全程只有 1 个 answer、1 个 summary）",
   summaries.length === 1 && answers.length === 1,

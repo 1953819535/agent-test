@@ -25,7 +25,7 @@ const running = computed(() => !!props.trace?.live && !!props.status && !props.t
     <div class="trace-head static">
       <span class="trace-title">{{ title }}</span>
       <span v-if="stats" class="chips">
-        <span class="chip">{{ stats.rounds }} 轮</span>
+        <span v-if="stats.rounds != null" class="chip">{{ stats.rounds }} 轮</span>
         <span class="chip">{{ stats.tools }} 次工具</span>
         <span v-if="stats.spawned" class="chip sub">{{ stats.spawned }} 个子 Agent</span>
         <span v-if="stats.failed" class="chip bad">{{ stats.failed }} 失败</span>
@@ -40,7 +40,7 @@ const running = computed(() => !!props.trace?.live && !!props.status && !props.t
     </div>
     <div v-if="error" class="trace-error">{{ error }}</div>
     <div v-if="!trace || !trace.rows.length" class="trace-empty">
-      还没有执行过程。运行一次任务后，这里会显示轮次、工具调用和子 Agent 树。
+      还没有执行过程。运行一次任务后，这里会按发生顺序显示思考与工具调用，以及子 Agent 的过程。
     </div>
     <div v-else class="trace-rows">
       <TraceNode
