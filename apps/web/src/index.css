@@ -188,6 +188,23 @@
 @plugin "@tailwindcss/typography";
 
 @layer components {
+  /* —— 气泡内 markdown（.prose）的窄容器溢出策略 ——
+     typography 默认 pre 有横向滚动，但表格没有；行内超长码/URL 会撑破圆角气泡。
+     表格用 display:block + overflow-x:auto 变成可横滚块；行内码允许任意断行。
+     （pre code 不在范围内：代码块保持等宽不折行，靠横向滚动看全） */
+  .prose table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  .prose :not(pre) > code {
+    overflow-wrap: anywhere;
+  }
+  .prose pre {
+    overflow-x: auto;
+    max-width: 100%;
+  }
+
   /* markdown 渲染器的代码块复制按钮（markdown.js 生成，事件委托处理） */
   .pre-block {
     @apply relative;
@@ -222,4 +239,52 @@
   to {
     transform: rotate(360deg);
   }
+}
+
+/* —— 抽屉开合过渡（右侧执行过程面板）——
+   宽屏面板是布局列，只做轻微淡入（不改布局尺寸，不卡排版）；
+   窄屏（<=1080px，与 store.isNarrowScreen 的判定一致）改为整块滑入滑出，
+   transform 动画不触发布局重排。类名由 App.vue 的 <Transition name="drawer"> 使用。 */
+.drawer-enter-active,
+.drawer-leave-active {
+  transition:
+    opacity 0.18s ease,
+    transform 0.22s ease;
+}
+.drawer-enter-from,
+.drawer-leave-to {
+  opacity: 0;
+  transform: translateX(16px);
+}
+@media (max-width: 1080px) {
+  .drawer-enter-from,
+  .drawer-leave-to {
+    opacity: 1;
+    transform: translateX(100%);
+  }
+  .drawer-enter-active,
+  .drawer-leave-active {
+    transition: transform 0.25s ease;
+  }
+}
+
+/* —— 遮罩层淡入淡出（左右抽屉共用）—— */
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 0.2s ease;
+}
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+}
+
+/* —— 暗色切换过渡 ——
+   切换 .dark 前给 <html> 挂上 theme-anim，300ms 后由 App.vue 移除：
+   只在这小窗口里给全体元素的颜色相关属性加过渡，平时不干扰组件自身的 transition */
+.theme-anim,
+.theme-anim * {
+  transition:
+    background-color 0.25s ease,
+    border-color 0.25s ease,
+    color 0.25s ease !important;
 }

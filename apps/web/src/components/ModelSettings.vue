@@ -132,17 +132,19 @@ async function save() {
             <Switch v-model="p.enabled" /> 启用
           </label>
           <div class="flex-1"></div>
-          <Button variant="ghost" size="sm" class="h-7 text-destructive text-xs" @click="removeProvider(pi)">
+          <Button variant="ghost" size="sm" class="h-7 text-destructive text-xs" title="删除该供应商及其模型" aria-label="删除供应商" @click="removeProvider(pi)">
             <Trash2Icon /> 删除供应商
           </Button>
         </div>
-        <Input v-model="p.baseUrl" class="mt-2 font-mono" placeholder="Base URL（如 https://xx.example.com/v4）" />
+        <Input v-model="p.baseUrl" class="mt-2 font-mono" placeholder="Base URL（如 https://xx.example.com/v4）" aria-label="供应商 Base URL" />
+        <!-- new-password：阻止浏览器把已存密码自动填进 Key 输入框 -->
         <Input
           v-model="p.apiKey"
           class="mt-2 font-mono"
           type="password"
           placeholder="API Key"
-          autocomplete="off"
+          aria-label="API Key"
+          autocomplete="new-password"
         />
 
         <div v-for="(m, mi) in p.models" :key="mi" class="mt-2.5 rounded-md bg-muted/40 p-2.5">
@@ -185,7 +187,8 @@ async function save() {
         <PlusIcon /> 添加供应商
       </Button>
 
-      <p v-if="error" class="text-destructive text-sm">{{ error }}</p>
+      <!-- role=alert：保存失败的报错要立刻被读屏播报 -->
+      <p v-if="error" role="alert" class="text-destructive text-sm">{{ error }}</p>
       <DialogFooter>
         <Button variant="outline" @click="emit('close')">取消</Button>
         <Button :disabled="saving" @click="save">{{ saving ? "保存中…" : "保存" }}</Button>

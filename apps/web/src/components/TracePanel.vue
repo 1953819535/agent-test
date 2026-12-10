@@ -3,7 +3,7 @@
  * 右侧"执行过程"面板：固定的头部（摘要 + 状态 + 关闭）+ 可独立滚动的任务树。
  * 对话列只保留运行胶囊，过程详情都在这里——不再和回答抢同一列空间。
  */
-import { computed } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { Loader2Icon, XIcon } from "@lucide/vue";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -22,6 +22,29 @@ const emit = defineEmits(["approve", "close"]);
 const stats = computed(() => (props.trace ? runStats(props.trace) : null));
 // summary 事件到达 = 本次运行已收尾，不再显示"进行中"
 const running = computed(() => !!props.trace?.live && !!props.status && !props.trace.summary);
+
+// —— 批准框自动滚入视野 ——
+// 用户可能正停在面板很下面的旧节点上，新的批准请求不能靠"猜它出现了"被发现。
+// 只在新批准"增加"时滚（用户手动批准导致数量减少不触发）。
+const scrollEl = ref(null);
+const confirmCount = computed(() =>
+  props.trace ? Object.values(props.trace.index).filter((r) => r.state === "confirm").length : 0,
+);
+function scrollToConfirm() {
+  nextTick(() => {
+    scrollEl.value?.querySelector("[data-confirm]")?.scrollIntoView({ block: "center", behavior: "smooth" });
+  });
+}
+watch(confirmCount, (n, o) => {
+  if (n > (o ?? 0)) scrollToConfirm();
+});
+// 切换面板展示的轨迹树（打开历史轨迹）时，里面若挂着待批准的框也要露出来
+watch(
+  () => props.trace,
+  () => {
+    if (confirmCount.value) scrollToConfirm();
+  },
+);
 </script>
 
 <template>
@@ -39,11 +62,11 @@ const running = computed(() => !!props.trace?.live && !!props.status && !props.t
 
       <div class="flex-1"></div>
 
-      <span v-if="error" class="text-destructive text-xs font-medium">失败</span>
-      <span v-else-if="running" class="flex items-center gap-1.5 text-muted-foreground text-xs">
+      <span v-if="error" class="text-destructive text-xs font-medium" aria-live="polite">失败</span>
+      <span v-else-if="running" class="flex items-center gap-1.5 text-muted-foreground text-xs" aria-live="polite">
         <Loader2Icon class="spin size-3.5" />{{ status }}
       </span>
-      <Button variant="ghost" size="icon" class="size-7" title="收起执行过程" @click="emit('close')">
+      <Button variant="ghost" size="icon" class="size-7" title="收起执行过程" aria-label="收起执行过程" @click="emit('close')">
         <XIcon />
       </Button>
     </div>
@@ -54,7 +77,7 @@ const running = computed(() => !!props.trace?.live && !!props.status && !props.t
     <div v-if="!trace || !trace.rows.length" class="flex-1 px-4 py-10 text-center text-muted-foreground text-xs leading-relaxed">
       还没有执行过程。运行一次任务后，这里会按发生顺序显示思考与工具调用，以及子 Agent 的过程。
     </div>
-    <div v-else class="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+    <div v-else ref="scrollEl" class="min-h-0 flex-1 overflow-y-auto px-3 py-3">
       <TraceNode
         v-for="row in trace.rows"
         :key="row.id"

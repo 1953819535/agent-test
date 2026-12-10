@@ -1,9 +1,13 @@
 <script setup>
 /**
  * 左侧会话栏：会话列表（打开/删除）+ 新建会话弹窗（可选工作区）+ 权限模式分段控件。
+ *
+ * 响应式：<640px 时整栏变成左侧覆盖抽屉（由 App 控制 drawerOpen）——
+ * w-48 的挤压方案会压得标题和分段控件都读不动，抽屉化让功能可达且完整可读；
+ * 宽屏保持静态布局列。transform 动画不触发布局重排，开合不卡。
  */
 import { nextTick, ref } from "vue";
-import { FolderIcon, PlusIcon, Trash2Icon } from "@lucide/vue";
+import { FolderIcon, PlusIcon, Trash2Icon, XIcon } from "@lucide/vue";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -26,6 +30,12 @@ import {
 import { Input } from "@/components/ui/input";
 
 import { changeMode, createSessionAt, deleteSession, openSession, store } from "../store.js";
+
+const props = defineProps({
+  drawerOpen: { type: Boolean, default: false }, // <640px 抽屉是否展开（App 持有状态）
+  narrow: { type: Boolean, default: false }, // 是否处于抽屉断点（inert 只在抽屉态挂）
+});
+const emit = defineEmits(["navigate", "close-drawer"]);
 
 // —— 新建会话弹窗：输入工作区目录（服务端做白名单校验） ——
 const wsOpen = ref(false);
@@ -80,37 +90,68 @@ function confirmDelete() {
   if (deleteTarget.value) void deleteSession(deleteTarget.value);
   deleteTarget.value = null;
 }
+
+/** 打开会话；窄屏抽屉里选完顺手收起，别挡着刚打开的会话 */
+function pickSession(id) {
+  void openSession(id);
+  emit("navigate");
+}
 </script>
 
 <template>
-  <aside class="flex w-60 flex-none flex-col border-r bg-sidebar text-sidebar-foreground max-md:w-48">
+  <aside
+    class="flex w-60 flex-none flex-col border-r bg-sidebar text-sidebar-foreground max-sm:fixed max-sm:inset-y-0 max-sm:left-0 max-sm:z-40 max-sm:w-72 max-sm:shadow-xl max-sm:transition-transform"
+    :class="drawerOpen ? '' : 'max-sm:-translate-x-full'"
+    :inert="narrow && !drawerOpen"
+    aria-label="会话栏"
+  >
     <div class="flex flex-none items-center justify-between px-3 pt-3 pb-1">
       <span class="text-xs font-medium tracking-wide text-muted-foreground">对话</span>
-      <Button size="icon" variant="ghost" class="size-7" title="新建对话（可选工作区）" @click="openWsModal">
-        <PlusIcon />
-      </Button>
+      <div class="flex items-center gap-0.5">
+        <Button size="icon" variant="ghost" class="size-7" title="新建对话（可选工作区）" aria-label="新建对话" @click="openWsModal">
+          <PlusIcon />
+        </Button>
+        <!-- 抽屉关闭按钮：仅 <640px 出现 -->
+        <Button
+          size="icon"
+          variant="ghost"
+          class="size-7 sm:hidden"
+          title="收起会话列表"
+          aria-label="收起会话列表"
+          @click="emit('close-drawer')"
+        >
+          <XIcon />
+        </Button>
+      </div>
     </div>
 
     <nav class="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
       <p v-if="!store.sessions.length" class="px-2 py-6 text-center text-xs text-muted-foreground">还没有对话</p>
+      <!-- 会话项是可交互行：给上键盘语义（Tab 可达 / Enter 打开），删除按钮 focus 时也要显形 -->
       <div
         v-for="s in store.sessions"
         :key="s.id"
-        class="group relative mb-0.5 flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1.5 text-sm hover:bg-accent"
+        class="group relative mb-0.5 flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1.5 text-sm hover:bg-accent focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
         :class="s.id === store.currentSessionId ? 'bg-accent' : ''"
-        @click="openSession(s.id)"
+        role="button"
+        tabindex="0"
+        :aria-current="s.id === store.currentSessionId ? 'true' : undefined"
+        @click="pickSession(s.id)"
+        @keydown.enter.prevent="pickSession(s.id)"
+        @keydown.space.prevent="pickSession(s.id)"
       >
         <span class="min-w-0 flex-1 truncate" :title="s.title">{{ s.title }}</span>
         <span v-if="s.workspaceDir && s.workspaceDir !== store.defaultWorkspace" :title="s.workspaceDir">
           <FolderIcon class="size-3.5 text-muted-foreground" />
         </span>
         <span class="flex-none text-[10px] text-muted-foreground">{{ timeAgo(s.updatedAt) }}</span>
-        <!-- 删除按钮 hover 才显形；阻止冒泡避免触发打开 -->
+        <!-- 删除按钮 hover 才显形；触屏没有 hover（常显）、键盘 focus 也要显形；阻止冒泡避免触发打开 -->
         <Button
           variant="ghost"
           size="icon"
-          class="absolute -right-1 size-6 opacity-0 transition-opacity group-hover:opacity-100"
+          class="absolute -right-1 size-6 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 max-sm:opacity-100"
           title="删除会话"
+          aria-label="删除会话"
           @click.stop="askDelete(s.id)"
         >
           <Trash2Icon class="text-muted-foreground" />
@@ -125,8 +166,9 @@ function confirmDelete() {
           v-for="m in MODE_OPTIONS"
           :key="m.value"
           type="button"
-          class="flex-1 rounded-md px-2 py-1 text-xs transition-colors"
+          class="flex-1 rounded-md px-2 py-1 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
           :class="store.mode === m.value ? 'bg-background shadow-sm font-medium' : 'text-muted-foreground hover:text-foreground'"
+          :aria-pressed="store.mode === m.value"
           :title="m.tip"
           @click="changeMode(m.value)"
         >{{ m.label }}</button>

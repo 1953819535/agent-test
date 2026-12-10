@@ -11,7 +11,7 @@ agent-test/
 ├── packages/core/     # 引擎：ReAct 循环、工具、LLM 调用、日志（纯 Node，无框架）
 │   └── src/agent.ts   # 核心循环单文件内聚：系统提示词 / 主循环 / 目标校验 / spawn 工具
 ├── apps/server/       # HTTP/SSE 服务：会话管理、权限模式、事件流（无框架，原生 http）
-├── apps/web/          # 前端：Vue 3 + Tailwind CSS + shadcn-vue（默认 zinc 主题，明暗双套），活动流轨迹面板
+├── apps/web/          # 前端：Vue 3 + Tailwind CSS + shadcn-vue（tweakcn "Claude+" 主题，明暗双套），活动流轨迹面板
 ├── apps/web-legacy/   # 旧版前端（已停用，仅作备份与参考，不随 server 托管）
 └── logs/              # 运行日志（jsonl，gitignore），analyze_logs 工具可分析
 ```

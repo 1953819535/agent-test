@@ -43,7 +43,10 @@ watchEffect(() => {
 <template>
   <!-- 思考：一行预览，点开看全文 -->
   <Collapsible v-if="row.kind === 'think'" :open="row.open" @update:open="row.open = $event" class="my-1">
-    <CollapsibleTrigger class="group flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left hover:bg-accent/60">
+    <CollapsibleTrigger
+      class="group flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+      :aria-expanded="row.open"
+    >
       <span class="flex-none rounded-sm bg-muted px-1.5 py-0.5 text-muted-foreground text-[10px] font-medium">思考</span>
       <span class="min-w-0 flex-1 truncate text-muted-foreground text-xs">{{ row.text }}</span>
     </CollapsibleTrigger>
@@ -59,7 +62,8 @@ watchEffect(() => {
   <div v-else class="my-1">
     <button
       type="button"
-      class="flex w-full items-center gap-2 rounded-md border bg-card px-2 py-1.5 text-left text-xs hover:bg-accent/60"
+      class="flex w-full items-center gap-2 rounded-md border bg-card px-2 py-1.5 text-left text-xs hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+      :aria-expanded="!!row.open"
       @click="row.open = !row.open"
     >
       <span class="grid size-4 flex-none place-content-center rounded-full border">
@@ -82,7 +86,10 @@ watchEffect(() => {
         v-html="renderMarkdown(cut(row.resultText, 4000))"
       ></div>
       <Collapsible :open="row.open" @update:open="row.open = $event">
-        <CollapsibleTrigger class="rounded-md px-1.5 py-0.5 text-muted-foreground text-[11px] hover:bg-accent/60 hover:text-foreground">
+        <CollapsibleTrigger
+          class="rounded-md px-1.5 py-0.5 text-muted-foreground text-[11px] hover:bg-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+          :aria-expanded="row.open"
+        >
           过程 · {{ subMeta }} 次工具
         </CollapsibleTrigger>
         <CollapsibleContent class="mt-1 ml-2 pl-2">
@@ -109,8 +116,15 @@ watchEffect(() => {
       </div>
     </div>
 
-    <!-- 批准框：先说清是谁发起的、批的是什么 -->
-    <div v-if="row.state === 'confirm'" class="mx-1 mt-1.5 rounded-lg border border-amber-500/50 bg-amber-500/10 p-2.5">
+    <!-- 批准框：先说清是谁发起的、批的是什么。
+         data-confirm 是面板自动滚动的定位锚点（新的批准请求要把框滚进视野） -->
+    <div
+      v-if="row.state === 'confirm'"
+      data-confirm
+      role="group"
+      aria-label="危险操作等待批准"
+      class="mx-1 mt-1.5 rounded-lg border border-amber-500/50 bg-amber-500/10 p-2.5"
+    >
       <div class="mb-1.5 flex items-center gap-2 text-xs">
         <span class="font-medium" :class="row.depth ? 'text-muted-foreground' : ''">
           {{ agentLabel(row.agentId) }}<template v-if="row.depth"> · 第 {{ row.depth }} 层</template>

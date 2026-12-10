@@ -26,22 +26,29 @@ async function copy() {
 </script>
 
 <template>
-  <div class="flex flex-col gap-1" :class="msg.role === 'user' ? 'items-end' : 'items-start'">
+  <div class="group flex flex-col gap-1" :class="msg.role === 'user' ? 'items-end' : 'items-start'">
     <div
       v-if="msg.role === 'user'"
-      class="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-sm leading-relaxed text-primary-foreground"
+      class="max-w-[85%] rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap text-primary-foreground"
     >{{ msg.content }}</div>
+    <!-- prose 的 max-width 挂在内层：外层气泡保持 w-fit + 上限，两者不再互相覆盖 -->
     <div
       v-else
-      class="w-fit max-w-[92%] rounded-2xl rounded-bl-md border bg-muted/40 px-4 py-3 prose prose-sm dark:prose-invert max-w-none"
-      :class="{ 'border-destructive/40 bg-destructive/10 text-destructive': msg.error }"
-      v-html="renderMarkdown(msg.content)"
-    ></div>
-    <div v-if="msg.role !== 'user'" class="flex gap-1 opacity-0 transition-opacity hover:opacity-100 focus-within:opacity-100">
+      class="w-fit max-w-[92%] rounded-2xl rounded-bl-md border px-4 py-3"
+      :class="msg.error ? 'border-destructive/40 bg-destructive/10' : 'border bg-muted/40'"
+    >
+      <div
+        class="prose prose-sm dark:prose-invert max-w-none"
+        :class="{ 'text-destructive': msg.error }"
+        v-html="renderMarkdown(msg.content)"
+      ></div>
+    </div>
+    <!-- 悬停气泡才显形；触屏没有 hover（常显）、键盘 focus 也要显形（仅助手消息有操作） -->
+    <div v-if="msg.role !== 'user'" class="flex gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 max-sm:opacity-100">
       <Button v-if="msg.error" variant="ghost" size="sm" class="h-7 text-xs" @click="emit('retry')">
         <RefreshCwIcon /> 重试
       </Button>
-      <Button v-else variant="ghost" size="sm" class="h-7 text-xs" @click="copy">
+      <Button v-else variant="ghost" size="sm" class="h-7 text-xs" :aria-label="copied ? '已复制' : '复制这条回答'" @click="copy">
         <CopyIcon /> {{ copied ? "已复制" : "复制" }}
       </Button>
     </div>
