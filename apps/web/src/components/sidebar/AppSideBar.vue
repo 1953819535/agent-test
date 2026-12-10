@@ -28,6 +28,14 @@ const emit = defineEmits(["navigate", "close-drawer"]);
 
 const wsOpen = ref(false);
 const deleteTarget = ref(null);
+// reka 的 AlertDialogAction 内部 close 先于 @click 执行（点击时 update:open(false)
+// 已把 deleteTarget 置空），确认动作必须读"打开确认框那一刻冻结"的 id 快照
+const deleteId = ref(null);
+
+function askDelete(s) {
+  deleteTarget.value = s;
+  deleteId.value = s.id;
+}
 
 function pickSession(id) {
   void openSession(id);
@@ -35,9 +43,10 @@ function pickSession(id) {
 }
 
 function confirmDelete() {
-  if (deleteTarget.value) {
-    void deleteSession(deleteTarget.value.id);
+  if (deleteId.value) {
+    void deleteSession(deleteId.value);
   }
+  deleteId.value = null;
   deleteTarget.value = null;
 }
 </script>
@@ -100,7 +109,7 @@ function confirmDelete() {
             Boolean(s.workspaceDir && s.workspaceDir !== store.defaultWorkspace)
           "
           @select="pickSession"
-          @delete="deleteTarget = $event"
+          @delete="askDelete"
         />
       </ul>
     </nav>
