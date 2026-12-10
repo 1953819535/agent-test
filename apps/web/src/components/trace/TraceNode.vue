@@ -128,11 +128,11 @@ watch(
         />
         <CheckIcon
           v-else-if="props.row.state === 'ok'"
-          class="size-3.5 text-emerald-600 dark:text-emerald-500"
+          class="size-3.5 text-success"
         />
         <TriangleAlertIcon
           v-else-if="props.row.state === 'confirm'"
-          class="size-3.5 text-amber-500"
+          class="size-3.5 text-warning"
         />
         <MinusIcon
           v-else-if="props.row.state === 'rejected'"
@@ -190,7 +190,7 @@ watch(
           </span>
           <span
             v-if="hasChildConfirm && !open"
-            class="rounded-full bg-amber-500/15 px-1.5 py-0.2 text-[10px] font-medium text-amber-700 dark:text-amber-400"
+            class="rounded-full bg-warning/15 px-1.5 py-0.2 text-[10px] font-medium text-warning"
           >
             待批准
           </span>

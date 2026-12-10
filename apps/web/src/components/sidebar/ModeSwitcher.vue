@@ -82,9 +82,9 @@ function onKeydown(index, e) {
           class="size-3"
           :class="
             store.mode === m.value && m.value === 'auto'
-              ? 'text-amber-500'
+              ? 'text-warning'
               : store.mode === m.value && m.value === 'confirm'
-                ? 'text-emerald-600 dark:text-emerald-500'
+                ? 'text-success'
                 : ''
           "
         />

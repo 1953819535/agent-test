@@ -47,9 +47,9 @@ const meta = computed(() => {
     class="inline-flex h-8 max-w-full items-center gap-2 rounded-lg border px-2.5 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
     :class="
       hasPendingConfirm
-        ? 'border-amber-500/50 bg-amber-500/10 text-amber-800 hover:bg-amber-500/15 dark:text-amber-300'
+        ? 'border-warning/50 bg-warning/10 text-warning hover:bg-warning/15'
         : props.active
-          ? 'border-primary/40 bg-accent text-accent-foreground shadow-2xs'
+          ? 'border-accent bg-accent/60 text-accent-foreground shadow-2xs'
           : 'border-border/70 bg-muted/35 text-muted-foreground hover:border-border hover:bg-muted/70 hover:text-foreground'
     "
     :aria-pressed="props.active"
@@ -64,7 +64,7 @@ const meta = computed(() => {
   >
     <ShieldAlertIcon
       v-if="hasPendingConfirm"
-      class="size-3.5 flex-none animate-pulse text-amber-600 dark:text-amber-400"
+      class="size-3.5 flex-none animate-pulse text-warning"
     />
     <Loader2Icon
       v-else-if="running"
@@ -72,11 +72,11 @@ const meta = computed(() => {
     />
     <TriangleAlertIcon
       v-else-if="stats.failed"
-      class="size-3.5 flex-none text-amber-500"
+      class="size-3.5 flex-none text-warning"
     />
     <CheckIcon
       v-else
-      class="size-3.5 flex-none text-emerald-600 dark:text-emerald-500"
+      class="size-3.5 flex-none text-success"
     />
 
     <span class="min-w-0 truncate tabular-nums">{{ meta }}</span>

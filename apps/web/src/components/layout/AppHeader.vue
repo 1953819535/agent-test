@@ -176,7 +176,7 @@ const wsName = computed(() => (wsFull.value ? shortDir(wsFull.value) : ""));
         <PanelRightIcon class="size-4" />
         <span
           v-if="props.hasPendingConfirm"
-          class="absolute top-1.5 right-1.5 size-2 animate-pulse rounded-full bg-amber-500 ring-2 ring-background"
+          class="absolute top-1.5 right-1.5 size-2 animate-pulse rounded-full bg-warning ring-2 ring-background"
           aria-hidden="true"
         ></span>
       </Button>

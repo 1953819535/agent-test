@@ -43,7 +43,7 @@ onUnmounted(() => {
   >
     <CheckIcon
       v-if="copied"
-      class="size-3.5 text-emerald-600 dark:text-emerald-400"
+      class="size-3.5 text-success"
     />
     <CopyIcon v-else class="size-3.5" />
     <span v-if="!iconOnly">{{ copied ? copiedLabel : label }}</span>
