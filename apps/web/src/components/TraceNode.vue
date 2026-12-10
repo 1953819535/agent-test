@@ -58,11 +58,11 @@ watchEffect(() => {
   <!-- 旁白：模型边干活边写的正文，直接平铺展示（ZCode 活动流里的文本块） -->
   <div v-else-if="row.kind === 'text'" class="my-1 border-l-2 border-primary/30 pl-3 text-sm leading-relaxed">{{ row.text }}</div>
 
-  <!-- 工具调用：一行说清"什么工具、对什么、结果如何、多久" -->
+  <!-- 工具调用：一行说清"什么工具、对什么、结果如何、多久"。无边框盒——hover 才上底色，靠留白分层 -->
   <div v-else class="my-1">
     <button
       type="button"
-      class="flex w-full items-center gap-2 rounded-md border bg-card px-2 py-1.5 text-left text-xs hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+      class="flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
       :aria-expanded="!!row.open"
       @click="row.open = !row.open"
     >

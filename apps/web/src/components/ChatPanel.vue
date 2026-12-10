@@ -17,31 +17,24 @@ const input = ref("");
 const listEl = ref(null);
 const inputEl = ref(null);
 
-const WELCOME =
-  "你好！我是一个运行在你电脑上的**编码 Agent**（Vue 3 前端 · Node.js 零依赖后端）。\n\n能力：查时间/系统信息、浏览与检索项目、分页读代码、HTTP 抓取、日志自评估；**confirm 模式下写文件/执行命令需要你批准**。\n\n试试下面的例子，或直接提问：";
-
-const welcomeHtml = renderMarkdown(WELCOME);
-
-/** 空状态建议：点击填入输入框，展示工具覆盖面 */
+/** 空状态建议：点击填入输入框，展示工具覆盖面（文案从短，欢迎页保持干净） */
 const SUGGESTIONS = [
-  "创建文件 hello.txt，内容写 hello world",
-  "分析一下今天的运行日志",
-  "搜索代码里所有用到 safePath 的位置",
-  "抓取 https://api.github.com/zen 看看它说了什么",
+  "创建 hello.txt",
+  "分析今天的运行日志",
+  "搜索 safePath 的用例",
+  "抓取 GitHub API",
 ];
 
-/** 提示文案跟着权限模式走：用户时刻知道当前"危险操作"意味着什么 */
+/** 提示文案跟着权限模式走：短句点到为止，模式语义在侧栏分段控件的 tooltip 里 */
 const HINTS = {
-  readonly: "只读模式：写文件 / 执行命令等危险操作已被禁用",
-  confirm: "Enter 发送 · Shift+Enter 换行 · 写文件 / 执行命令会先征求你的批准",
-  auto: "Enter 发送 · Shift+Enter 换行 · 自动模式：危险操作直接执行，不再逐个确认",
+  readonly: "只读模式：写文件 / 执行命令已禁用",
+  confirm: "Enter 发送 · Shift+Enter 换行",
+  auto: "自动模式：危险操作直接执行",
 };
 
-// 生成中的提示要和平时不同：解释"为什么发送键变成了停止键"，并明确还能继续打字
+// 生成中的提示只要一句话：解释"发送键变成了停止键"
 const hint = computed(() =>
-  store.pending
-    ? "回复生成中：发送键已变成停止键，可以先把下一句话打好"
-    : (HINTS[store.mode] ?? HINTS.confirm),
+  store.pending ? "生成中…（发送键已变为停止键）" : (HINTS[store.mode] ?? HINTS.confirm),
 );
 
 // —— 滚动跟随：只有用户本来就在底部附近（80px 容差）才跟着新内容往下走，
@@ -123,12 +116,10 @@ async function onCopyClick(e) {
 
 <template>
   <main ref="listEl" class="relative min-h-0 flex-1 overflow-y-auto" @scroll.passive="onScroll" @click="onCopyClick">
-    <div v-if="!store.messages.length && !store.live" class="mx-auto max-w-2xl px-4 py-8">
-      <!-- prose 的 max-width 挂在内层：外层气泡保持 w-fit + 上限，两者不再互相覆盖 -->
-      <div class="w-fit max-w-full rounded-2xl rounded-bl-md border bg-muted/40 px-4 py-3">
-        <div class="prose prose-sm dark:prose-invert max-w-none" v-html="welcomeHtml"></div>
-      </div>
-      <div class="mt-3 flex flex-wrap gap-2">
+    <!-- 空状态：居中一句问候 + 建议 pills，不加气泡不加能力说明 -->
+    <div v-if="!store.messages.length && !store.live" class="mx-auto flex h-full max-w-2xl flex-col items-center justify-center gap-4 px-4 pb-20">
+      <p class="text-lg font-medium tracking-wide">有什么可以帮你？</p>
+      <div class="flex flex-wrap justify-center gap-2">
         <Button
           v-for="s in SUGGESTIONS"
           :key="s"

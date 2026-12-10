@@ -73,14 +73,6 @@ const MODE_OPTIONS = [
   { value: "auto", label: "自动", tip: "危险操作直接执行，不再确认" },
 ];
 
-function timeAgo(ts) {
-  const d = Date.now() - ts;
-  if (d < 60_000) return "刚刚";
-  if (d < 3_600_000) return `${Math.floor(d / 60_000)} 分钟前`;
-  if (d < 86_400_000) return `${Math.floor(d / 3_600_000)} 小时前`;
-  return new Date(ts).toLocaleDateString();
-}
-
 // 删除走确认弹窗：会话列表窄，误触代价高
 const deleteTarget = ref(null); // 待确认删除的会话
 function askDelete(id) {
@@ -105,24 +97,21 @@ function pickSession(id) {
     :inert="narrow && !drawerOpen"
     aria-label="会话栏"
   >
-    <div class="flex flex-none items-center justify-between px-3 pt-3 pb-1">
-      <span class="text-xs font-medium tracking-wide text-muted-foreground">对话</span>
-      <div class="flex items-center gap-0.5">
-        <Button size="icon" variant="ghost" class="size-7" title="新建对话（可选工作区）" aria-label="新建对话" @click="openWsModal">
-          <PlusIcon />
-        </Button>
-        <!-- 抽屉关闭按钮：仅 <640px 出现 -->
-        <Button
-          size="icon"
-          variant="ghost"
-          class="size-7 sm:hidden"
-          title="收起会话列表"
-          aria-label="收起会话列表"
-          @click="emit('close-drawer')"
-        >
-          <XIcon />
-        </Button>
-      </div>
+    <div class="flex flex-none items-center justify-end gap-0.5 px-2 pt-2 pb-1">
+      <Button size="icon" variant="ghost" class="size-7" title="新建对话（可选工作区）" aria-label="新建对话" @click="openWsModal">
+        <PlusIcon />
+      </Button>
+      <!-- 抽屉关闭按钮：仅 <640px 出现 -->
+      <Button
+        size="icon"
+        variant="ghost"
+        class="size-7 sm:hidden"
+        title="收起会话列表"
+        aria-label="收起会话列表"
+        @click="emit('close-drawer')"
+      >
+        <XIcon />
+      </Button>
     </div>
 
     <nav class="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
@@ -136,16 +125,16 @@ function pickSession(id) {
         role="button"
         tabindex="0"
         :aria-current="s.id === store.currentSessionId ? 'true' : undefined"
+        :title="s.title"
         @click="pickSession(s.id)"
         @keydown.enter.prevent="pickSession(s.id)"
         @keydown.space.prevent="pickSession(s.id)"
       >
-        <span class="min-w-0 flex-1 truncate" :title="s.title">{{ s.title }}</span>
+        <span class="min-w-0 flex-1 truncate">{{ s.title }}</span>
+        <!-- 非默认工作区的标记：图标里带完整路径 tooltip -->
         <span v-if="s.workspaceDir && s.workspaceDir !== store.defaultWorkspace" :title="s.workspaceDir">
           <FolderIcon class="size-3.5 text-muted-foreground" />
         </span>
-        <!-- 时间戳 <sm 隐藏：给常显的删除按钮让位，避免两者叠字 -->
-        <span class="hidden flex-none text-[10px] text-muted-foreground sm:inline">{{ timeAgo(s.updatedAt) }}</span>
         <!-- 删除按钮 hover 才显形；触屏没有 hover（常显）、键盘 focus 也要显形；阻止冒泡避免触发打开 -->
         <Button
           variant="ghost"
@@ -160,8 +149,7 @@ function pickSession(id) {
       </div>
     </nav>
 
-    <div class="flex-none border-t px-3 py-3">
-      <div class="mb-1.5 text-xs font-medium tracking-wide text-muted-foreground">权限模式</div>
+    <div class="flex-none border-t px-2 py-2.5">
       <div class="flex rounded-lg border bg-muted/50 p-0.5" role="group" aria-label="权限模式">
         <button
           v-for="m in MODE_OPTIONS"

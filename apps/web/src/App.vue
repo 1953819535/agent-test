@@ -9,9 +9,8 @@
  * - 宽屏两侧都是布局列，面板开合只做轻微淡入（transition 类按断点写在 index.css）
  */
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import { MenuIcon, MoonIcon, SettingsIcon, SunIcon } from "@lucide/vue";
+import { MenuIcon, MoonIcon, PanelRightIcon, SettingsIcon, SunIcon } from "@lucide/vue";
 import { useMediaQuery } from "@vueuse/core";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Toaster } from "@/components/ui/sonner";
@@ -46,13 +45,9 @@ const isMobile = useMediaQuery("(max-width: 639px)");
 // <640px 时左侧会话栏抽屉的开关（AppSideBar 选完会话会发 navigate 让它收起）
 const mobileNavOpen = ref(false);
 
-// Header 常驻显示当前会话的工作区：用户时刻知道 agent 在哪个目录里干活
+// Header 常驻显示当前会话的工作区（纯文本小字）：用户时刻知道 agent 在哪个目录里干活
 const wsFull = computed(() => activeWorkspace());
 const wsName = computed(() => (wsFull.value ? shortDir(wsFull.value) : ""));
-// 当前会话标题（未命名的新会话不显示）
-const sessionTitle = computed(
-  () => store.sessions.find((x) => x.id === store.currentSessionId)?.title ?? "",
-);
 // 有危险操作在等批准：在"执行过程"按钮上打点，避免用户错过
 const pendingConfirm = computed(() => {
   const tree = store.live?.tree;
@@ -181,10 +176,13 @@ onUnmounted(() => {
           <MenuIcon />
         </Button>
 
-        <h1 class="mr-1 hidden text-[15px] font-semibold whitespace-nowrap md:inline">🤖 Agent 聊天</h1>
-        <Badge v-if="wsName" variant="secondary" :title="wsFull" class="hidden shrink-0 lg:inline-flex">📁 {{ wsName }}</Badge>
-        <!-- 会话标题小屏省略：列表里已经看得到 -->
-        <span class="hidden max-w-[180px] truncate text-xs text-muted-foreground xl:inline">{{ sessionTitle }}</span>
+        <h1 class="sr-only">Agent 聊天</h1>
+        <!-- 工作区纯文本小字（不再用徽章）：知道 agent 在哪干活就够了 -->
+        <span
+          v-if="wsName"
+          class="hidden max-w-40 truncate text-xs text-muted-foreground lg:inline"
+          :title="wsFull"
+        >{{ wsName }}</span>
 
         <div class="min-w-2 flex-1"></div>
 
@@ -229,16 +227,23 @@ onUnmounted(() => {
           <SunIcon v-if="themeDark" />
           <MoonIcon v-else />
         </Button>
+        <!-- 执行过程改图标按钮：与设置/主题一致；有批准在等时琥珀点打在角上 -->
         <Button
-          variant="outline"
-          size="sm"
-          class="whitespace-nowrap"
+          variant="ghost"
+          size="icon"
+          class="relative"
           :aria-pressed="store.panelOpen"
           :disabled="!hasAnyTrace"
+          title="执行过程"
+          aria-label="执行过程"
           @click="toggleRunPanel"
         >
-          <span v-if="pendingConfirm" class="size-2 animate-pulse rounded-full bg-amber-500"></span>
-          执行过程
+          <PanelRightIcon />
+          <span
+            v-if="pendingConfirm"
+            class="absolute top-1 right-1 size-2 animate-pulse rounded-full bg-amber-500"
+            aria-hidden="true"
+          ></span>
         </Button>
       </header>
 

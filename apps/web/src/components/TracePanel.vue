@@ -5,7 +5,6 @@
  */
 import { computed, nextTick, ref, watch } from "vue";
 import { Loader2Icon, XIcon } from "@lucide/vue";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
 import TraceNode from "./TraceNode.vue";
@@ -20,6 +19,18 @@ const props = defineProps({
 const emit = defineEmits(["approve", "close"]);
 
 const stats = computed(() => (props.trace ? runStats(props.trace) : null));
+// 头部统计一行点分文字：异常计数非零才出现（和运行胶囊同一口径）
+const statsText = computed(() => {
+  if (!stats.value) return "";
+  const parts = [];
+  if (stats.value.rounds != null) parts.push(`${stats.value.rounds} 轮`);
+  parts.push(`${stats.value.tools} 次工具`);
+  if (stats.value.spawned) parts.push(`${stats.value.spawned} 个子 Agent`);
+  if (stats.value.failed) parts.push(`${stats.value.failed} 失败`);
+  if (stats.value.rejected) parts.push(`${stats.value.rejected} 拒绝`);
+  if (stats.value.ms != null) parts.push(fmtMs(stats.value.ms));
+  return parts.join(" · ");
+});
 // summary 事件到达 = 本次运行已收尾，不再显示"进行中"
 const running = computed(() => !!props.trace?.live && !!props.status && !props.trace.summary);
 
@@ -51,14 +62,7 @@ watch(
   <div class="flex h-full flex-col">
     <div class="flex flex-none flex-wrap items-center gap-1.5 border-b px-3 py-2.5">
       <span class="text-sm font-medium">{{ title }}</span>
-      <template v-if="stats">
-        <Badge v-if="stats.rounds != null" variant="secondary" class="font-mono text-[10px]">{{ stats.rounds }} 轮</Badge>
-        <Badge variant="secondary" class="font-mono text-[10px]">{{ stats.tools }} 次工具</Badge>
-        <Badge v-if="stats.spawned" variant="outline" class="font-mono text-[10px]">{{ stats.spawned }} 个子 Agent</Badge>
-        <Badge v-if="stats.failed" variant="destructive" class="font-mono text-[10px]">{{ stats.failed }} 失败</Badge>
-        <Badge v-if="stats.rejected" variant="outline" class="font-mono text-[10px]">{{ stats.rejected }} 拒绝</Badge>
-        <span v-if="stats.ms != null" class="font-mono text-[11px] text-muted-foreground">{{ fmtMs(stats.ms) }}</span>
-      </template>
+      <span v-if="statsText" class="min-w-0 truncate font-mono text-[11px] text-muted-foreground">{{ statsText }}</span>
 
       <div class="flex-1"></div>
 
