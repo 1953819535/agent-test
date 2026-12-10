@@ -24,6 +24,12 @@ export interface LLMConfig {
   model: string;
   /** 单次请求超时（毫秒）。没有它，网络一断请求会永远挂着 */
   timeoutMs: number;
+  /**
+   * 附加请求体字段（模型配置里的"推理参数映射"等）：原样合并进 chat/completions 请求体。
+   * 各家模型的推理方言不硬编码在引擎里——reasoning_effort / thinking.budget_tokens /
+   * enable_thinking 都由配置注入，引擎保持单协议（chat-completions）+ 透传
+   */
+  extraBody?: Record<string, unknown>;
 }
 
 export function loadConfig(): LLMConfig {

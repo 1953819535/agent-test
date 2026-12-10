@@ -18,6 +18,8 @@ const counts = { root: 0, sub: 0, grand: 0 };
 // 目标完成校验调用单独记账（不计入剧本游标）；rootFirstPassed 记录根层第一次校验结论
 const verifyCalls = { root: 0, sub: 0, grand: 0 };
 let rootFirstPassed = null;
+// BYOK 路由测试：记录网关实际收到的推理参数 / 模型名 / max_tokens（选择串透传验证）
+const routeCapture = {};
 const checks = [];
 
 const toolCall = (id, name, args) => ({
@@ -54,6 +56,13 @@ const server = http.createServer((req, res) => {
     // spawn 的 task 分别以 [子任务]/[孙任务] 开头（用 startsWith，防止指令文本里
     // 提到标记字面量造成误判——上一版用 includes 就栽在这里）
     const firstUser = String(msgs.find((m) => m.role === "user")?.content ?? "");
+    // BYOK 路由测试请求：记录透传参数后直接收尾（不进剧本游标）
+    if (firstUser.startsWith("[路由测试]")) {
+      routeCapture.effort = parsed.reasoning_effort;
+      routeCapture.model = parsed.model;
+      routeCapture.maxTokens = parsed.max_tokens;
+      return reply(res, textMsg("ROUTE_OK"));
+    }
     const level = firstUser.startsWith("[孙任务]")
       ? "grand"
       : firstUser.startsWith("[子任务]")
@@ -302,6 +311,120 @@ const report = await buildLogReport(1);
 checks.push([
   "日志口径一致：analyze_logs 读到的是 AGENT_LOG_DIR 指向的测试日志",
   report.includes("会话 1 个"),
+]);
+
+// —— BYOK 模型路由：前端配置（PUT /api/models）→ chat 带选择串 → 推理参数映射透传到网关 ——
+// 此后启动真实 server（此前只测 core 循环），LLM 网关仍指向上面的 stub
+process.env.LLM_API_KEY = "env-fallback";
+process.env.LLM_BASE_URL = `http://127.0.0.1:${PORT}/v4`;
+process.env.LLM_MODEL = "env-model";
+process.env.PORT = "8933"; // 应用服务端口（避开开发常用端口）
+process.env.MODEL_CONFIG_FILE = path.join(
+  fs.mkdtempSync(path.join(os.tmpdir(), "agent-e2e-models-")),
+  "models.json",
+);
+await import("../src/server.ts");
+const app = "http://127.0.0.1:8933";
+for (let i = 0; i < 30; i++) {
+  try {
+    await fetch(`${app}/api/meta`);
+    break;
+  } catch {
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+/** 极简 SSE 消费（node 端版）：POST 并把事件帧解析成数组 */
+async function readSse(url, body) {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const events = [];
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let m;
+    while ((m = /\r?\n\r?\n/.exec(buf))) {
+      const frame = buf.slice(0, m.index);
+      buf = buf.slice(m.index + m[0].length);
+      const data = frame
+        .split(/\r?\n/)
+        .filter((l) => l.startsWith("data:"))
+        .map((l) => l.slice(5))
+        .join("\n");
+      if (data) {
+        try {
+          events.push(JSON.parse(data));
+        } catch {
+          // 坏帧跳过
+        }
+      }
+    }
+  }
+  return { status: res.status, events };
+}
+
+const putRes = await fetch(`${app}/api/models`, {
+  method: "PUT",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({
+    providers: [
+      {
+        id: "prov1",
+        name: "测试供应商",
+        enabled: true,
+        baseUrl: `http://127.0.0.1:${PORT}/v4`,
+        apiKey: "k-test",
+        models: [
+          {
+            id: "model-a",
+            enabled: true,
+            contextWindow: 1_000_000,
+            maxTokens: 4000,
+            reasoningLevels: ["low", "high"],
+            reasoningMap: { low: { reasoning_effort: "low" }, high: { reasoning_effort: "high" } },
+          },
+        ],
+      },
+    ],
+  }),
+});
+checks.push(["BYOK：PUT /api/models 保存供应商配置", putRes.ok]);
+
+const chat1 = await readSse(`${app}/api/chat/stream`, {
+  message: "[路由测试] 你好",
+  model: "prov1/model-a$high",
+});
+const answer1 = chat1.events.find((e) => e.type === "answer")?.text ?? "";
+checks.push([
+  "BYOK：选择串 prov1/model-a$high 生效（网关收到 reasoning_effort=high + model/model-a + max_tokens=4000）",
+  chat1.status === 200 &&
+    routeCapture.effort === "high" &&
+    routeCapture.model === "model-a" &&
+    routeCapture.maxTokens === 4000 &&
+    answer1.includes("ROUTE_OK"),
+]);
+
+const badLevel = await fetch(`${app}/api/chat/stream`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ message: "[路由测试] 你好", model: "prov1/model-a$mega" }),
+});
+checks.push([
+  "BYOK：未配置的推理等级被 400 拒绝（不静默落默认模型）",
+  badLevel.status === 400,
+]);
+
+const got = await fetch(`${app}/api/models`).then((r) => r.json());
+checks.push([
+  "BYOK：GET /api/models 回读注册表（供应商与模型行完整）",
+  got.providers?.length === 1 && got.providers[0].models?.[0]?.id === "model-a",
 ]);
 
 let failed = 0;

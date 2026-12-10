@@ -54,17 +54,20 @@ const server = http.createServer((req, res) => {
     // 目标完成校验请求（无工具 + 末条是校验提示词）：demo 全部放行，不消耗剧本游标
     const lastContent = String(msgs[msgs.length - 1]?.content ?? "");
     if (!(parsed.tools?.length > 0) && lastContent.includes("校验当前会话目标")) {
-      return reply(res, {
-        choices: [
-          {
-            message: {
-              role: "assistant",
-              content: JSON.stringify({ passed: true, reason: "demo", nextAction: "" }),
+      res.writeHead(200, { "Content-Type": "application/json" });
+      return res.end(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                role: "assistant",
+                content: JSON.stringify({ passed: true, reason: "demo", nextAction: "" }),
+              },
             },
-          },
-        ],
-        usage: {},
-      });
+          ],
+          usage: {},
+        }),
+      );
     }
     const first = String(msgs.find((m) => m.role === "user")?.content ?? "");
     const level = first.startsWith("[A]") ? "a" : first.startsWith("[B]") ? "b" : "root";

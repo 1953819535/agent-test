@@ -1,4 +1,8 @@
 <script setup>
+/**
+ * 单条消息气泡：user 纯文本 / assistant markdown（错误态显示重试）。
+ * 用户消息下方的"运行胶囊"指向它的执行过程（执行中的由 ChatPanel 渲染）。
+ */
 import { ref } from "vue";
 import { renderMarkdown } from "../markdown.js";
 import { copyText, openRunPanel } from "../store.js";
@@ -22,13 +26,14 @@ async function copy() {
   <div class="bubble" :class="msg.role === 'user' ? 'user' : 'assistant'">
     <span v-if="msg.role === 'user'">{{ msg.content }}</span>
     <template v-else>
-      <div
-        :class="{ 'error-text': msg.error }"
-        v-html="renderMarkdown(msg.content)"
-      ></div>
+      <div :class="{ 'error-text': msg.error }" v-html="renderMarkdown(msg.content)"></div>
       <div class="bubble-actions">
-        <button v-if="msg.error" type="button" class="bubble-btn" @click="emit('retry')">↻ 重试</button>
-        <button v-else type="button" class="bubble-btn" @click="copy">{{ copied ? "已复制" : "复制" }}</button>
+        <button v-if="msg.error" type="button" class="bubble-btn" @click="emit('retry')">
+          ↻ 重试
+        </button>
+        <button v-else type="button" class="bubble-btn" @click="copy">
+          {{ copied ? "已复制" : "复制" }}
+        </button>
       </div>
     </template>
   </div>

@@ -1,5 +1,12 @@
 <script setup>
+/**
+ * 对话主列：消息列表 + 欢迎页 + 底部输入条。
+ * 功能与旧版一致：Enter 发送 / Shift+Enter 换行（兼容中文输入法）、执行中发送键换停止键、
+ * 答案流式渲染、自动滚底、代码块复制（事件委托）。
+ */
 import { nextTick, ref, watch } from "vue";
+import Button from "primevue/button";
+import Textarea from "primevue/textarea";
 import {
   store,
   sendMessage,
@@ -17,7 +24,7 @@ const listEl = ref(null);
 const inputEl = ref(null);
 
 const WELCOME =
-  "你好！我是一个运行在你电脑上的**编码 Agent**（Vue 3 前端 · Node.js 零依赖后端）。\n\n能力：查时间/系统信息、浏览与检索项目、分页读代码、HTTP 抓取、日志自评估；**confirm 模式下写文件/执行命令需要你批准**。\n\n试试下面的例子，或直接提问：";
+  "你好！我是一个运行在你电脑上的**编码 Agent**（PrimeVue 前端 · Node.js 零依赖后端）。\n\n能力：查时间/系统信息、浏览与检索项目、分页读代码、HTTP 抓取、日志自评估；**confirm 模式下写文件/执行命令需要你批准**。\n\n试试下面的例子，或直接提问：";
 
 const welcomeHtml = renderMarkdown(WELCOME);
 
@@ -45,17 +52,14 @@ const scrollBottom = () =>
 // 不再让每个过程事件都拽动对话列表（用户上翻历史时不会被打断）
 watch(() => [store.messages.length, store.live?.answer], scrollBottom);
 
-// 编辑框自适应高度：随内容长高（上限 160px），发送/清空后收回单行
-watch(input, () => {
-  const el = inputEl.value;
-  if (!el) return;
-  el.style.height = "auto";
-  el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
-});
+// 高度自适应交给 PrimeVue Textarea 的 autoResize（上限由 CSS max-height 控制）
+function focusInput() {
+  nextTick(() => (inputEl.value?.$el ?? inputEl.value)?.focus());
+}
 
 function pick(s) {
   input.value = s;
-  nextTick(() => inputEl.value?.focus());
+  focusInput();
 }
 
 function send() {
@@ -63,7 +67,7 @@ function send() {
   if (!text || store.pending) return;
   input.value = "";
   void sendMessage(text);
-  nextTick(() => inputEl.value?.focus());
+  focusInput();
 }
 
 /** Enter 发送 / Shift+Enter 换行。isComposing：中文输入法选词的那次 Enter 不算发送 */
@@ -96,7 +100,15 @@ async function onCopyClick(e) {
         <div v-html="welcomeHtml"></div>
       </div>
       <div class="suggest">
-        <button v-for="s in SUGGESTIONS" :key="s" type="button" @click="pick(s)">{{ s }}</button>
+        <Button
+          v-for="s in SUGGESTIONS"
+          :key="s"
+          :label="s"
+          severity="contrast"
+          outlined
+          size="small"
+          @click="pick(s)"
+        />
       </div>
     </div>
 
@@ -116,38 +128,35 @@ async function onCopyClick(e) {
     </div>
   </main>
 
-  <footer>
-    <form @submit.prevent="send">
-      <textarea
-        ref="inputEl"
-        v-model="input"
-        rows="1"
-        placeholder="输入问题，Enter 发送，Shift+Enter 换行…"
-        autocomplete="off"
-        @keydown="onKeydown"
-      ></textarea>
-      <!-- 执行中：发送键换成停止键（断开 SSE，服务端在轮边界协作式取消） -->
-      <button v-if="store.pending" id="send" type="button" class="stop" aria-label="停止" title="停止执行" @click="stopRun">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
-          <rect x="6.5" y="6.5" width="11" height="11" rx="2" />
-        </svg>
-      </button>
-      <button v-else id="send" type="submit" :disabled="store.pending" aria-label="发送">
-        <svg
-          viewBox="0 0 24 24"
-          width="18"
-          height="18"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2.4"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <path d="M12 19V5" />
-          <path d="M5 12l7-7 7 7" />
-        </svg>
-      </button>
-    </form>
+  <footer class="composer">
+    <Textarea
+      ref="inputEl"
+      v-model="input"
+      auto-resize
+      rows="1"
+      class="composer-input"
+      placeholder="输入问题，Enter 发送，Shift+Enter 换行…"
+      autocomplete="off"
+      @keydown="onKeydown"
+    />
+    <!-- 执行中：发送键换成停止键（断开 SSE，服务端在轮边界协作式取消） -->
+    <Button
+      v-if="store.pending"
+      icon="pi pi-stop-circle"
+      severity="danger"
+      rounded
+      aria-label="停止"
+      v-tooltip.top="'停止执行'"
+      @click="stopRun"
+    />
+    <Button
+      v-else
+      icon="pi pi-arrow-up"
+      rounded
+      aria-label="发送"
+      :disabled="store.pending"
+      @click="send"
+    />
     <p class="hints">{{ HINTS[store.mode] ?? HINTS.confirm }}</p>
   </footer>
 </template>

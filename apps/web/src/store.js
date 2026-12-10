@@ -7,13 +7,27 @@ import { reactive } from "vue";
 import { api, sseEvents } from "./api.js";
 
 const SESSION_KEY = "agent.sessionId";
+const MODEL_KEY = "agent.modelSpec"; // "providerId/modelId" 或 "providerId/modelId$level"
+
+/**
+ * Toast 桥：store 是非组件环境，拿不到 useToast()；
+ * App.vue 启动时把 PrimeVue 的 toast.add 挂进来，store 里的失败路径调 notify() 出提示。
+ */
+export const toastBus = { push: null };
+export function notify(severity, summary, detail) {
+  toastBus.push?.({ severity, summary, detail, life: 3200 });
+}
 
 export const store = reactive({
   sessions: [], // { id, title, updatedAt, messageCount, workspaceDir }
   currentSessionId: localStorage.getItem(SESSION_KEY) || null,
   messages: [], // 展示消息 { role: "user"|"assistant", content, error? }
   mode: "confirm",
-  model: "", // 当前模型名（Header 展示，来自 /api/meta）
+  model: "", // 零配置默认模型名（来自 /api/meta；BYOK 选择后由 modelSpec 驱动展示）
+  // —— 模型供应商注册表（BYOK）——
+  providers: [], // 设置弹窗的数据源；{ id, name, enabled, baseUrl, apiKey, models[] }
+  modelSpec: localStorage.getItem(MODEL_KEY) || "", // 当前选择；空 = .env 默认
+  settingsOpen: false, // 模型设置弹窗
   pending: false, // 有请求在飞：禁用发送与会话切换
   live: null, // 执行中的轨迹：{ status, error?, answer, tree: { rows, index, summary, live } }
   panelOpen: false, // 右侧执行过程面板是否展开
@@ -87,7 +101,8 @@ export async function loadRoots() {
 
 export async function deleteSession(id) {
   if (store.pending) return; // 进行中的会话不能删：响应回来会把消息塞进错误的会话
-  await api.deleteSession(id).catch(() => null);
+  const res = await api.deleteSession(id).catch(() => null);
+  if (!res?.ok) notify("error", "删除会话失败", "服务端拒绝或网络异常，可稍后重试");
   if (store.currentSessionId === id) newSession();
   await loadSessions();
 }
@@ -161,6 +176,37 @@ export async function loadMeta() {
   }
 }
 
+// —— 模型选择（BYOK，对齐 ZCode 的 provider/model$level 约定）——
+
+/** 从注册表解析选择串；失配（被删/禁用/写错）返回 null */
+export function findModelBySpec(spec) {
+  if (!spec) return null;
+  const [pathPart, level] = spec.split("$");
+  const [pid, mid] = pathPart.split("/");
+  const provider = store.providers.find((p) => p.id === pid && p.enabled);
+  const model = provider?.models.find((m) => m.id === mid && m.enabled);
+  if (!provider || !model) return null;
+  if (level && !(model.reasoningLevels ?? []).includes(level)) return null;
+  return { provider, model, level: level || "" };
+}
+
+/** 切换模型/等级选择（选择串整体持久化；空 = 回退 .env 默认模型） */
+export function setModelSpec(spec) {
+  store.modelSpec = spec || "";
+  if (store.modelSpec) localStorage.setItem(MODEL_KEY, store.modelSpec);
+  else localStorage.removeItem(MODEL_KEY);
+}
+
+export async function loadModels() {
+  try {
+    store.providers = (await api.models()).providers ?? [];
+    // 当前选择已失效（被删/禁用）时清掉，回退默认，避免每次发消息都 400
+    if (store.modelSpec && !findModelBySpec(store.modelSpec)) setModelSpec("");
+  } catch {
+    // 设置弹窗少数据源不阻塞聊天
+  }
+}
+
 export async function changeMode(mode) {
   store.mode = (await api.setMode(mode).catch(() => null))?.mode ?? store.mode;
 }
@@ -193,6 +239,7 @@ export async function stopRun() {
     // 服务端会在轮边界取消并以 answer 事件下发"（任务已取消）"，流正常收尾
   } catch {
     activeRun.abort(); // stop API 失败（网络/会话失效）时兜底断开
+    notify("warn", "停止请求失败", "已改为直接断开连接兜底");
   }
 }
 
@@ -363,7 +410,10 @@ async function streamRun({ sessionId, message }) {
   let answer = "";
 
   try {
-    const res = await api.chatStream(message ? { message, sessionId } : { sessionId }, controller.signal);
+    const res = await api.chatStream(
+      message ? { message, sessionId, model: store.modelSpec || undefined } : { sessionId },
+      controller.signal,
+    );
 
     if (!res.ok || !res.body) {
       const data = await res.json().catch(() => ({}));

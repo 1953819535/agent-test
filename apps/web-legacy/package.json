@@ -1,0 +1,19 @@
+{
+  "name": "@agent/web-legacy",
+  "version": "0.2.0",
+  "private": true,
+  "description": "旧版前端（已停用，仅作备份与参考）：被 PrimeVue 版 apps/web 取代，不再随 server 托管",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.2.1",
+    "vite": "^6.0.7"
+  }
+}

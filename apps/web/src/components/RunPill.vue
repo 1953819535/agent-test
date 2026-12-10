@@ -4,6 +4,7 @@
  * 点击把对应的轨迹树送到右侧执行面板——对话列不再被过程卡片撑高。
  */
 import { computed } from "vue";
+import Tag from "primevue/tag";
 import { fmtMs, runStats } from "../trace-format.js";
 
 const props = defineProps({
@@ -23,12 +24,16 @@ const running = computed(() => props.live && !props.trace.summary);
       <template v-else>{{ stats.failed ? "!" : "✓" }}</template>
     </span>
     <span class="run-label">执行过程</span>
-    <span v-if="stats.rounds != null" class="run-meta">{{ stats.rounds }} 轮 · {{ stats.tools }} 工具</span>
-    <span v-else class="run-meta">{{ stats.tools }} 工具</span>
-    <span v-if="stats.spawned" class="run-meta spawn">{{ stats.spawned }} 子 Agent</span>
-    <span v-if="stats.failed" class="run-meta bad">{{ stats.failed }} 失败</span>
-    <span v-if="stats.rejected" class="run-meta">{{ stats.rejected }} 拒绝</span>
-    <span v-if="!running && stats.ms != null" class="run-meta">{{ fmtMs(stats.ms) }}</span>
+    <Tag
+      v-if="stats.rounds != null"
+      :value="`${stats.rounds} 轮 · ${stats.tools} 工具`"
+      severity="secondary"
+    />
+    <Tag v-else :value="`${stats.tools} 工具`" severity="secondary" />
+    <Tag v-if="stats.spawned" :value="`${stats.spawned} 子 Agent`" severity="info" />
+    <Tag v-if="stats.failed" :value="`${stats.failed} 失败`" severity="danger" />
+    <Tag v-if="stats.rejected" :value="`${stats.rejected} 拒绝`" severity="warn" />
+    <Tag v-if="!running && stats.ms != null" :value="fmtMs(stats.ms)" severity="secondary" />
     <span class="run-arrow">查看 ▸</span>
   </button>
 </template>

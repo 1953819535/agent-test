@@ -161,6 +161,9 @@ export async function chat(
     body.tools = tools;
     body.tool_choice = "auto"; // 显式声明：有的模型缺省时不倾向发起工具调用
   }
+  // extraBody 最后合并：模型配置的附加字段（推理参数映射等）拥有最终话语权；
+  // 错误的覆盖（如误填 messages）是用户配置问题，由请求报错自然暴露
+  if (config.extraBody) Object.assign(body, config.extraBody);
   // 超时信号与调用方中止信号合并：任一触发都中止在途请求
   // （用户点停止不再等本轮生成完；轮边界协作取消仍保留，两者互补）
   const requestSignal = signal

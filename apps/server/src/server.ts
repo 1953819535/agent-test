@@ -21,7 +21,7 @@
 
 import http from "node:http";
 import fs from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -40,6 +40,7 @@ import {
   type AgentEvent,
   type AgentMode,
   type ChatMessage,
+  type LLMConfig,
   type Sandbox,
   type TraceItem,
 } from "@agent/core";
@@ -53,13 +54,108 @@ const HOST = process.env.HOST || "127.0.0.1";
 // 兜底：漏网的异步异常只记录，不让整个服务退出（一条坏请求不该打挂进程）
 process.on("unhandledRejection", (e) => console.error("[未处理的异步异常]", e));
 // 前端静态资源在 @agent/web 包里：优先用 vite 构建产物 dist（pnpm web:build），
-// 没构建过则退回 public/。从本文件位置出发定位，不受启动时 cwd 影响
+// 没构建过则退回旧版备份包 @agent/web-legacy 的 dist / public。从本文件位置出发定位，
+// 不受启动时 cwd 影响（旧版仅作备份参考：apps/web-legacy）
 const WEB_ROOT = path.resolve(import.meta.dirname, "../../web");
+const LEGACY_WEB_ROOT = path.resolve(import.meta.dirname, "../../web-legacy");
 const PUBLIC_DIR = existsSync(path.join(WEB_ROOT, "dist", "index.html"))
   ? path.join(WEB_ROOT, "dist")
-  : path.join(WEB_ROOT, "public");
+  : existsSync(path.join(LEGACY_WEB_ROOT, "dist", "index.html"))
+    ? path.join(LEGACY_WEB_ROOT, "dist")
+    : path.join(LEGACY_WEB_ROOT, "public");
 
 const config = loadConfig();
+
+// —— 模型供应商注册表（BYOK，对齐 ZCode 的模型设置）：前端配置管理，后端按选择只做转发 ——
+// 持久化到 data/models.json（gitignore，含 API Key）。.env 的 LLM_* 仍是零配置兜底默认值。
+// 选择串约定（抄 ZCode）："providerId/modelId"，附加推理等级用 "$level" 后缀；
+// 等级与各家请求参数的关系不硬编码在引擎里——用每模型的"推理参数映射"（level → 请求体附加字段）注入
+interface ModelEntry {
+  id: string;
+  enabled: boolean;
+  contextWindow?: number; // 仅展示参考：项目暂无上下文管理
+  maxTokens?: number; // 映射为请求体 max_tokens
+  reasoningLevels?: string[]; // 推理等级（从低到高）
+  reasoningMap?: Record<string, Record<string, unknown>>; // 等级 → 请求体附加字段（模型方言）
+}
+interface ProviderEntry {
+  id: string;
+  name: string;
+  enabled: boolean;
+  baseUrl: string;
+  apiKey: string;
+  models: ModelEntry[];
+}
+const MODELS_FILE = process.env.MODEL_CONFIG_FILE || path.join(PROJECT_ROOT, "data", "models.json");
+let providers: ProviderEntry[] = [];
+try {
+  if (existsSync(MODELS_FILE)) {
+    providers = JSON.parse(readFileSync(MODELS_FILE, "utf8")).providers ?? [];
+  }
+} catch {
+  providers = []; // 坏文件按空配置处理，下次保存时重写
+}
+
+function saveModelConfigs(): void {
+  mkdirSync(path.dirname(MODELS_FILE), { recursive: true });
+  writeFileSync(MODELS_FILE, JSON.stringify({ providers }, null, 2), "utf8");
+}
+
+/** 把前端提交的原始 JSON 规整成 ProviderEntry（缺省值兜底，未知字段丢弃） */
+function normalizeProvider(raw: unknown): ProviderEntry {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  const models = Array.isArray(r.models) ? r.models : [];
+  return {
+    id: String(r.id ?? "").trim(),
+    name: String(r.name ?? "").trim() || String(r.id ?? ""),
+    enabled: r.enabled !== false,
+    baseUrl: String(r.baseUrl ?? "").trim(),
+    apiKey: String(r.apiKey ?? ""),
+    models: models.map((m) => {
+      const e = (m ?? {}) as Record<string, unknown>;
+      return {
+        id: String(e.id ?? "").trim(),
+        enabled: e.enabled !== false,
+        contextWindow: Number(e.contextWindow) || undefined,
+        maxTokens: Number(e.maxTokens) || undefined,
+        reasoningLevels: Array.isArray(e.reasoningLevels)
+          ? e.reasoningLevels.map(String).filter(Boolean)
+          : [],
+        reasoningMap: (e.reasoningMap ?? undefined) as ModelEntry["reasoningMap"],
+      };
+    }),
+  };
+}
+
+/** 解析模型选择串为运行配置；不合法时返回错误文案（调用方转 400）。空 = .env 零配置默认 */
+function resolveModelConfig(spec: string | undefined): { config: LLMConfig; label: string } | string {
+  if (!spec) return { config, label: config.model };
+  const [pathPart, level] = spec.split("$");
+  const [pid, mid] = pathPart.split("/");
+  const provider = providers.find((p) => p.id === pid);
+  if (!provider) return `供应商 ${pid} 不存在`;
+  if (!provider.enabled) return `供应商 ${pid} 已禁用`;
+  const entry = provider.models.find((m) => m.id === mid);
+  if (!entry) return `模型 ${pid}/${mid} 不存在`;
+  if (!entry.enabled) return `模型 ${pid}/${mid} 已禁用`;
+  if (level && !entry.reasoningLevels?.includes(level)) {
+    return `模型 ${mid} 没有推理等级 "${level}"`;
+  }
+  const extraBody: Record<string, unknown> = {};
+  if (entry.maxTokens) extraBody.max_tokens = entry.maxTokens;
+  // 只注入用户显式映射的参数：不做方言猜测（reasoning_effort/thinking.budget_tokens 等由映射定义）
+  if (level && entry.reasoningMap?.[level]) Object.assign(extraBody, entry.reasoningMap[level]);
+  return {
+    config: {
+      apiKey: provider.apiKey,
+      baseUrl: provider.baseUrl,
+      model: mid,
+      timeoutMs: config.timeoutMs,
+      ...(Object.keys(extraBody).length ? { extraBody } : {}),
+    },
+    label: `${mid}${level ? `·${level}` : ""}`,
+  };
+}
 
 // —— 权限模式（全局）：readonly / confirm / auto。默认从 .env 的 AGENT_MODE 读，可用 API 切换 ——
 const MODES: string[] = ["readonly", "confirm", "auto"];
@@ -252,7 +348,12 @@ async function readBody(
 async function readChatBody(
   req: http.IncomingMessage,
   res: http.ServerResponse,
-): Promise<{ message: string | null; sessionId?: string; workspaceDir?: string } | null> {
+): Promise<{
+  message: string | null;
+  sessionId?: string;
+  workspaceDir?: string;
+  model?: string;
+} | null> {
   const body = await readBody(req, res);
   if (body === null) return null;
   try {
@@ -268,6 +369,8 @@ async function readChatBody(
       // 仅在本次请求新建会话时生效；已有会话的工作区在创建时就定死了，不接受中途切换
       sessionId,
       workspaceDir: parsed.workspaceDir ? String(parsed.workspaceDir) : undefined,
+      // 模型选择串（"providerId/modelId" 或 "providerId/modelId$level"）；不传用 .env 默认
+      model: parsed.model ? String(parsed.model) : undefined,
     };
   } catch {
     sendJson(res, 400, { error: "请求体不是合法 JSON" });
@@ -275,8 +378,26 @@ async function readChatBody(
   }
 }
 
-/** 按 sessionId 定位会话（找不到时已回 404 并返回 null）；无 sessionId = 本次请求顺带新建会话 */
-function locateSession(
+/** 保存模型供应商配置（前端设置弹窗整表提交）。轻校验：id/baseUrl/模型 id 缺失整表拒收 */
+async function handleSaveModels(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+  const body = await readBody(req, res);
+  if (body === null) return;
+  try {
+    const list = JSON.parse(body)?.providers;
+    if (!Array.isArray(list)) throw new Error("providers 必须是数组");
+    providers = list.map(normalizeProvider);
+    for (const p of providers) {
+      if (!p.id || !p.baseUrl) throw new Error(`供应商 "${p.name || p.id}" 缺少 id 或 Base URL`);
+      for (const m of p.models) if (!m.id) throw new Error(`供应商 ${p.id} 有模型缺少模型 ID`);
+    }
+    saveModelConfigs();
+    sendJson(res, 200, { ok: true });
+  } catch (e) {
+    sendJson(res, 400, { error: e instanceof Error ? e.message : String(e) });
+  }
+}
+
+/** 按 sessionId 定位会话（找不到时已回 404 并返回 null）；无 sessionId = 本次请求顺带新建会话 */function locateSession(
   sessionId: string | undefined,
   workspaceDir: string | undefined,
   res: http.ServerResponse,
@@ -394,10 +515,19 @@ async function handleChatStream(
 ): Promise<void> {
   const parsed = await readChatBody(req, res);
   if (!parsed) return;
-  const { message, sessionId, workspaceDir } = parsed;
+  const { message, sessionId, workspaceDir, model: modelSpec } = parsed;
 
   const session = locateSession(sessionId, workspaceDir, res);
   if (!session) return;
+
+  // 模型选择（BYOK）：发起运行时解析为运行配置；观看模式不需要（运行方已持有自己的配置）。
+  // 解析失败（供应商/模型不存在、等级不合法）直接 400，不让坏选择静默落到 .env 默认
+  let runConfig = config;
+  if (message !== null) {
+    const resolved = resolveModelConfig(modelSpec);
+    if (typeof resolved === "string") return void sendJson(res, 400, { error: resolved });
+    runConfig = resolved.config;
+  }
 
   const isRun = message !== null;
   if (isRun && session.busy) {
@@ -481,7 +611,7 @@ async function handleChatStream(
   try {
     // 用 ALS 固定会话归属：并发会话的日志不会互相串台（setLogSession 只是兜底）
     await runWithLogSession(session.id, () =>
-      runAgent(config, session.history, message, {
+      runAgent(runConfig, session.history, message, {
         // 事件同时进缓冲（attach 回放源）与观看连接（fan-out）；answer 也在其中
         onEvent: (e) => {
           session.runEvents.push(e);
@@ -562,9 +692,15 @@ async function handleRequest(
   const p = url.pathname;
 
   if (req.method === "GET" && p === "/api/meta") {
-    // 前端 Header 展示用：当前模型名
+    // 前端 Header 展示用：当前模型名（零配置默认；BYOK 选择在 Header 下拉里，不回传这里）
     return void sendJson(res, 200, { model: config.model });
   }
+
+  if (req.method === "GET" && p === "/api/models") {
+    // 模型供应商注册表（BYOK）：前端设置弹窗的数据源
+    return void sendJson(res, 200, { providers });
+  }
+  if (req.method === "PUT" && p === "/api/models") return void handleSaveModels(req, res);
 
   if (req.method === "GET" && p === "/api/roots") {
     // 前端新建会话弹窗的提示数据源：允许作为工作区的根目录清单

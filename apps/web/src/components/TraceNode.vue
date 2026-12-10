@@ -1,13 +1,13 @@
 <script setup>
 /**
- * 轨迹活动流的一个节点：思考块 / 工具调用（spawn_agent 工具下再挂子 agent 的活动流）。
+ * 轨迹活动流的一个节点：思考块 / 旁白正文 / 工具调用（spawn_agent 下再挂子 agent 的活动流）。
  * 组件按文件名自引用实现递归——子 agent 的层级有多深都能渲染。
  *
  * 对齐 ZCode：过程不按轮次分组，全部按发生顺序平铺成活动流；
- * 每行"一句话说清"（状态/名称/参数摘要/耗时），点开看参数与结果，
- * 默认只折叠正文（行头常驻可见），没有"当前轮自动收起"的逻辑。
+ * 每行"一句话说清"（状态/名称/参数摘要/耗时），点开看参数与结果。
  */
 import { computed } from "vue";
+import Button from "primevue/button";
 import { renderMarkdown } from "../markdown.js";
 import { agentLabel, argSummary, confirmPreviewHtml, cut, fmtMs, prettyArgs } from "../trace-format.js";
 
@@ -103,11 +103,26 @@ const glyph = computed(
       <div v-if="preview" class="pv" v-html="preview"></div>
       <pre v-else class="pv-raw">{{ cut(row.argsText, 400) }}</pre>
       <div class="confirm-btns">
-        <button class="btn-ok" type="button" @click="emit('approve', row.id, true)">批准</button>
-        <button class="btn-no" type="button" @click="emit('approve', row.id, false)">拒绝</button>
-        <button class="btn-allow" type="button" @click="emit('approve', row.id, true, row.tool)">
-          本会话允许
-        </button>
+        <Button
+          label="批准"
+          icon="pi pi-check"
+          severity="success"
+          size="small"
+          @click="emit('approve', row.id, true)"
+        />
+        <Button
+          label="拒绝"
+          icon="pi pi-times"
+          severity="danger"
+          size="small"
+          @click="emit('approve', row.id, false)"
+        />
+        <Button
+          :label="`本会话允许（${row.tool}）`"
+          size="small"
+          outlined
+          @click="emit('approve', row.id, true, row.tool)"
+        />
       </div>
     </div>
   </div>

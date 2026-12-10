@@ -31,6 +31,15 @@ export const api = {
   chatStream: (body, signal) => post("/api/chat/stream", body, signal),
   /** 显式停止当前运行（断开连接不会取消，取消只走这里） */
   stopSession: (id) => post(`/api/sessions/${id}/stop`),
+  /** 模型供应商注册表（BYOK）：设置弹窗的数据源 */
+  models: () => fetch("/api/models").then((r) => r.json()),
+  /** 保存模型供应商配置（整表提交）；非 2xx 抛出服务端 error 文本 */
+  saveModels: (providers) =>
+    post("/api/models", { providers }).then(async (r) => {
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+      return data;
+    }),
 };
 
 /**
