@@ -13,7 +13,7 @@
  *   3. 大输出一律截断（read_file 500 行 / http_get 4KB / 搜索 50 条命中）
  */
 
-import { readFile, readdir } from "node:fs/promises";
+import { readFile, readdir, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -28,6 +28,8 @@ import { opsTools } from "./ops-tools.js";
  */
 export interface ToolContext {
   sandbox: Sandbox;
+  /** 会话标识（可选）：共享缓存/检查点按它隔离，多会话并行时不互相污染 */
+  sessionId?: string;
   /** 本运行动态注册的工具（如 spawn_agent）：由 agent 循环按运行状态构建，优先于全局清单匹配 */
   extraTools?: Tool[];
 }
@@ -59,6 +61,11 @@ export interface Tool {
 
 const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build"]);
 const SKIP_FILES = new Set([".env", "pnpm-lock.yaml", "package-lock.json"]); // .env 含密钥，绝不搜索
+/** read_file 同样拒绝的敏感文件（search 跳过但 read 不跳过是历史漏洞） */
+const DENY_READ_RES = [/(^|[\\/])\.env(\..*)?$/, /(^|[\\/])data[\\/]models\.json$/i];
+const MAX_READ_BYTES = 4 * 1024 * 1024; // 单文件读取上限：超过直接拒绝，防一次调用顶爆内存
+const MAX_SEARCH_FILE_BYTES = 1 * 1024 * 1024; // 搜索时跳过超大文件
+const MAX_LIST_ENTRIES = 300; // 列目录条数上限
 const TEXT_EXTS = new Set([
   ".ts",
   ".tsx",
@@ -102,7 +109,9 @@ async function searchProject(
       const ext = path.extname(entry.name);
       const matchExt = extFilter ? ext === extFilter : TEXT_EXTS.has(ext);
       if (!matchExt) continue;
-      // 读不了的文件（二进制等）直接跳过
+      // 读不了的文件（二进制等）直接跳过；大文件不读入内存
+      const st = await stat(full).catch(() => null);
+      if (!st || st.size > MAX_SEARCH_FILE_BYTES) continue;
       const text = await readFile(full, "utf8").catch(() => "");
       const lines = text.split("\n");
       for (let i = 0; i < lines.length; i++) {
@@ -154,6 +163,16 @@ const readFileTool: Tool = {
   },
   async execute(args, ctx) {
     const filePath = ctx.sandbox.safePath(String(args.path ?? ""));
+    const rel = ctx.sandbox.rel(filePath);
+    // 敏感文件与超大文件在读取前拦下：readonly 会话不是"保密边界"，密钥不该进模型上下文
+    if (DENY_READ_RES.some((re) => re.test(filePath))) {
+      return `错误：${rel} 属于敏感配置（可能含密钥），read_file 拒绝读取。需要配置项请让用户直接告知`;
+    }
+    const st = await stat(filePath).catch(() => null);
+    if (!st) return `错误：文件不存在：${rel}`;
+    if (st.size > MAX_READ_BYTES) {
+      return `错误：文件过大（${(st.size / 1024 / 1024).toFixed(1)}MB > 4MB），请用 search_in_files 定位后再分段读取`;
+    }
     // 文件不存在时这里抛错，executeTool 会转成错误文本给模型
     const text = await readFile(filePath, "utf8");
     const lines = text.split("\n");
@@ -184,8 +203,15 @@ const listFilesTool: Tool = {
   async execute(args, ctx) {
     const dirPath = ctx.sandbox.safePath(String(args.path ?? "."));
     const entries = await readdir(dirPath, { withFileTypes: true });
-    const lines = entries.map((e) => (e.isDirectory() ? `${e.name}/` : e.name));
-    return `${dirPath} 下共 ${entries.length} 项：\n${lines.join("\n")}`;
+    const lines = entries
+      .slice(0, MAX_LIST_ENTRIES)
+      .map((e) => (e.isDirectory() ? `${e.name}/` : e.name));
+    return (
+      `${dirPath} 下共 ${entries.length} 项：\n${lines.join("\n")}` +
+      (entries.length > MAX_LIST_ENTRIES
+        ? `\n...(只列出前 ${MAX_LIST_ENTRIES} 项，请指定更具体的子目录)`
+        : "")
+    );
   },
 };
 
@@ -275,13 +301,24 @@ const httpGet: Tool = {
     },
     required: ["url"],
   },
-  async execute(args) {
+  async execute(args, ctx) {
     const url = String(args.url ?? "");
     if (!/^https?:\/\//.test(url)) throw new Error(`仅支持 http(s) URL：${url}`);
-    const host = new URL(url).host;
+    const parsed = new URL(url);
+    // 云元数据地址是 SSRF 的经典目标：无论哪个会话都直接拒绝
+    if (
+      parsed.hostname === "169.254.169.254" ||
+      parsed.hostname === "metadata.google.internal"
+    ) {
+      return "错误：拒绝访问云元数据地址";
+    }
+    // 会话隔离：缓存与熔断按会话分键，并行会话互不串
+    const scope = `${ctx.sessionId ?? ""}|`;
+    const host = parsed.host;
+    const hostKey = scope + host;
 
     // ① 熔断：该 host 近期连续失败 → 立即返回，不耗时不发请求
-    const hf = hostFailures.get(host);
+    const hf = hostFailures.get(hostKey);
     if (hf && hf.blockedUntil > Date.now()) {
       const left = Math.ceil((hf.blockedUntil - Date.now()) / 1000);
       // 前缀必须是"错误："——executeTool 体系和前端 UI 都靠这个约定识别失败
@@ -289,27 +326,36 @@ const httpGet: Tool = {
     }
 
     // ② 缓存：同一 URL 在 TTL 内直接复用
-    const cached = httpCache.get(url);
+    const cacheKey = scope + url;
+    const cached = httpCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       return `HTTP ${cached.status}（来自缓存）\n${cached.text}`;
     }
 
     let res: Response;
     try {
-      res = await fetch(url, { signal: AbortSignal.timeout(HTTP_TIMEOUT_MS) });
+      res = await fetch(url, {
+        signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
+        redirect: "follow",
+      });
     } catch (e) {
       // ③ 失败分类 + 计数，连续失败触发熔断
       const detail = classifyFetchError(e);
       const fails = (hf?.fails ?? 0) + 1;
       const blockedUntil = fails >= HTTP_FAILS_TO_BLOCK ? Date.now() + HTTP_BLOCK_MS : 0;
-      hostFailures.set(host, { fails, blockedUntil });
+      hostFailures.set(hostKey, { fails, blockedUntil });
       return (
         `错误：请求 ${host} 失败——${detail}` +
         (blockedUntil ? `\n该域名已触发熔断（${HTTP_BLOCK_MS / 1000}s 内禁用）。请更换数据源` : "")
       );
     }
-    hostFailures.delete(host); // 能通就重置该 host 的失败计数
+    hostFailures.delete(hostKey); // 能通就重置该 host 的失败计数
 
+    // 超大响应不读入内存（4KB 截断是展示口径，读取前先按声明大小拦）
+    const len = Number(res.headers.get("content-length") ?? "");
+    if (Number.isFinite(len) && len > 2 * 1024 * 1024) {
+      return `错误：响应过大（${(len / 1024 / 1024).toFixed(1)}MB），已放弃读取；请换更精确的接口`;
+    }
     const text = await res.text();
     // 截断必须对模型明示"数据不完整"，否则它会凭记忆补全——本次复盘才发现的事故根源
     const body =
@@ -317,7 +363,7 @@ const httpGet: Tool = {
         ? `${text.slice(0, 4000)}\n...(内容被截断：原始 ${text.length} 字符，仅展示前 4000；缺失部分禁止猜测或补全，需要更多请改用更精确的接口)`
         : text;
     if (httpCache.size >= HTTP_MAX_CACHE) httpCache.clear();
-    httpCache.set(url, { expiresAt: Date.now() + HTTP_CACHE_TTL_MS, status: res.status, text: body });
+    httpCache.set(cacheKey, { expiresAt: Date.now() + HTTP_CACHE_TTL_MS, status: res.status, text: body });
     return `HTTP ${res.status}\n${body}`;
   },
 };

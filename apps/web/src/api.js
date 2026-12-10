@@ -34,11 +34,14 @@ export const api = {
     }),
   mode: () => fetch("/api/mode").then((r) => r.json()),
   setMode: (mode) => post("/api/mode", { mode }).then((r) => r.json()),
-  /** always：批准弹窗勾选"本会话允许此工具"时带的工具名 */
-  approve: (callId, approved, always) => post("/api/approve", { callId, approved, always }),
+  /** always：批准时顺带"本会话允许此工具"的工具名；sessionId 定位审批归属（callId 跨会话可能重复） */
+  approve: (callId, approved, always, sessionId) =>
+    post("/api/approve", { callId, approved, always, sessionId }),
   chatStream: (body, signal) => post("/api/chat/stream", body, signal),
   /** 显式停止当前运行（断开连接不会取消，取消只走这里） */
   stopSession: (id) => post(`/api/sessions/${id}/stop`),
+  /** 撤销会话级放行的工具（"本会话允许"的撤回入口） */
+  unallowTool: (id, tool) => post(`/api/sessions/${id}/unallow`, { tool }),
   /** 模型供应商注册表（BYOK）：设置弹窗的数据源 */
   models: () => fetch("/api/models").then((r) => r.json()),
   /** 保存模型供应商配置（整表提交，服务端路由是 PUT）；非 2xx 抛出服务端 error 文本 */

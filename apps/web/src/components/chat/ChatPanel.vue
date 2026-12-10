@@ -135,8 +135,8 @@ function handleSend(text) {
       </div>
     </main>
 
-    <!-- 审批浮层：锚定输入框上方，取代原通知条（面板里的确认卡降级为详情视图） -->
-    <ApprovalDock />
+    <!-- 审批浮层：锚定输入框上方，取代原通知条（面板里的确认卡降级为只读详情） -->
+    <ApprovalDock @focus-composer="composerRef?.focus()" />
 
     <ChatComposer
       ref="composerRef"

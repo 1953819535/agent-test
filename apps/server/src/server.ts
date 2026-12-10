@@ -29,6 +29,7 @@ import {
   allowedRoots,
   createSandbox,
   loadConfig,
+  loadEnvFile,
   logEvent,
   newSessionId,
   PROJECT_ROOT,
@@ -44,6 +45,10 @@ import {
   type Sandbox,
   type TraceItem,
 } from "@agent/core";
+
+// .env 必须先于 PORT/HOST 等读取：此前 loadConfig() 才加载 .env，
+// 这里读到的永远是默认值（.env 里配的 PORT/HOST/AGENT_LOG_DIR 静默不生效）
+loadEnvFile();
 
 // 端口：默认 3000，可用环境变量 PORT 覆盖（多实例并行 / 演示脚本避开占用端口时用）
 const PORT = Number(process.env.PORT) || 3000;
@@ -164,7 +169,8 @@ let agentMode: AgentMode = (MODES as string[]).includes(envMode ?? "")
   ? (envMode as AgentMode)
   : "confirm";
 
-/** confirm 模式下等待批准的请求：callId -> { 会话归属, 工具名, 应答回调 }（会话归属供"本会话允许"定位） */
+/** confirm 模式下等待批准的请求：`sessionId:callId` -> { 会话归属, 工具名, 应答回调 }。
+ *  复合键：callId 由模型提供，跨会话不保证唯一（并发会话曾因此串批） */
 const pendingApprovals = new Map<
   string,
   { sessionId: string; tool: string; resolve: (approved: boolean) => void }
@@ -198,6 +204,7 @@ interface Session {
   watchers: Set<SessionWatcher>; // 正在观看本次运行的所有 SSE 连接（发起连接也是观看者）
   runDone: Promise<void> | null; // 运行结束信号：attach 连接等它收尾
   resolveRunDone: (() => void) | null;
+  lastRunError: string; // 最近一次运行抛出的错误（运行成功即清空）：刷新/切回后失败也可见
 }
 
 const sessions = new Map<string, Session>();
@@ -224,6 +231,7 @@ function createSession(workspaceDir?: string): Session {
     watchers: new Set(),
     runDone: null,
     resolveRunDone: null,
+    lastRunError: "",
   };
   sessions.set(s.id, s);
   setLogSession(s.id); // 兜底：无 ALS 上下文时（启动期等）按会话归属
@@ -332,6 +340,8 @@ async function readBody(
   res: http.ServerResponse,
   limit = 1_000_000,
 ): Promise<string | null> {
+  // 按 UTF-8 解码读取：逐 chunk `body += chunk` 会把跨 chunk 的多字节字符拆坏
+  req.setEncoding("utf8");
   let body = "";
   for await (const chunk of req) {
     body += chunk;
@@ -385,12 +395,20 @@ async function handleSaveModels(req: http.IncomingMessage, res: http.ServerRespo
   try {
     const list = JSON.parse(body)?.providers;
     if (!Array.isArray(list)) throw new Error("providers 必须是数组");
-    providers = list.map(normalizeProvider);
-    for (const p of providers) {
+    const next = list.map(normalizeProvider);
+    for (const p of next) {
       if (!p.id || !p.baseUrl) throw new Error(`供应商 "${p.name || p.id}" 缺少 id 或 Base URL`);
       for (const m of p.models) if (!m.id) throw new Error(`供应商 ${p.id} 有模型缺少模型 ID`);
     }
-    saveModelConfigs();
+    // 校验通过后才替换全局配置：坏提交不能破坏正在使用的配置
+    const prev = providers;
+    providers = next;
+    try {
+      saveModelConfigs();
+    } catch (e) {
+      providers = prev; // 落盘失败回滚内存，保持内存与磁盘一致
+      throw e;
+    }
     sendJson(res, 200, { ok: true });
   } catch (e) {
     sendJson(res, 400, { error: e instanceof Error ? e.message : String(e) });
@@ -427,22 +445,29 @@ async function handleApprove(
   const body = await readBody(req, res);
   if (body === null) return;
   let callId = "";
+  let sessionId = "";
   let approved = false;
   let always = "";
   try {
     const parsed = JSON.parse(body);
     callId = String(parsed.callId ?? "");
+    sessionId = String(parsed.sessionId ?? "");
     approved = parsed.approved === true;
     // "本会话允许此工具"：前端把工具名带回来，批准通过时加入会话允许清单
     always = typeof parsed.always === "string" ? parsed.always : "";
   } catch {
     return void sendJson(res, 400, { error: "请求体不是合法 JSON" });
   }
-  const entry = pendingApprovals.get(callId);
+  if (!callId || !sessionId) {
+    return void sendJson(res, 400, { error: "缺少 callId 或 sessionId" });
+  }
+  // 复合键定位：callId 由模型提供，跨会话不保证唯一
+  const key = `${sessionId}:${callId}`;
+  const entry = pendingApprovals.get(key);
   if (!entry) {
     return void sendJson(res, 404, { error: "没有等待批准的操作（可能已超时或已处理）" });
   }
-  pendingApprovals.delete(callId);
+  pendingApprovals.delete(key);
   entry.resolve(approved);
   // 日志归属走批准条目自己的会话，避免并发请求下按全局 currentSession 串台
   runWithLogSession(entry.sessionId, () => {
@@ -517,17 +542,18 @@ async function handleChatStream(
   if (!parsed) return;
   const { message, sessionId, workspaceDir, model: modelSpec } = parsed;
 
-  const session = locateSession(sessionId, workspaceDir, res);
-  if (!session) return;
-
   // 模型选择（BYOK）：发起运行时解析为运行配置；观看模式不需要（运行方已持有自己的配置）。
-  // 解析失败（供应商/模型不存在、等级不合法）直接 400，不让坏选择静默落到 .env 默认
+  // 解析失败（供应商/模型不存在、等级不合法）直接 400，不让坏选择静默落到 .env 默认。
+  // 必须在建会话之前：否则每次失败都会留下一个空会话
   let runConfig = config;
   if (message !== null) {
     const resolved = resolveModelConfig(modelSpec);
     if (typeof resolved === "string") return void sendJson(res, 400, { error: resolved });
     runConfig = resolved.config;
   }
+
+  const session = locateSession(sessionId, workspaceDir, res);
+  if (!session) return;
 
   const isRun = message !== null;
   if (isRun && session.busy) {
@@ -571,6 +597,7 @@ async function handleChatStream(
   // 断开（刷新/关标签页/网络抖动）只解除观看：运行归属服务端，继续跑完。
   // finish 同时关闭服务端侧 res——旧连接彻底释放，新 attach 连接不被代理层排队阻塞
   res.on("close", () => self.finish());
+  res.on("error", () => self.finish()); // 异步写错误（客户端已销毁连接）不能变成 uncaughtException
 
   if (!isRun) {
     // —— attach 观看模式 ——
@@ -592,6 +619,7 @@ async function handleChatStream(
   // —— 发起新运行 ——
   session.busy = true;
   session.cancelRequested = false;
+  session.lastRunError = "";
   session.runEvents = [];
   // 上一运行的观看者正常情况下已全部收尾；真有残留（异常路径漏 finish）时
   // 直接调 finish() 收尾其连接与心跳定时器——clear() 只丢引用，会泄漏
@@ -624,14 +652,16 @@ async function handleChatStream(
         mode: agentMode,
         sandbox: session.sandbox,
         allowedTools: session.allowedTools,
+        sessionId: session.id, // 工具侧隔离共享缓存/检查点的键
         // confirm 模式：把批准请求挂起，等前端 POST /api/approve 应答（超时自动拒绝）
         requestApproval: ({ callId, tool }) =>
           new Promise<boolean>((resolve) => {
+            const key = `${session.id}:${callId}`;
             const timer = setTimeout(() => {
-              pendingApprovals.delete(callId);
+              pendingApprovals.delete(key);
               resolve(false);
             }, APPROVAL_TIMEOUT_MS);
-            pendingApprovals.set(callId, {
+            pendingApprovals.set(key, {
               sessionId: session.id,
               tool,
               resolve: (ok) => {
@@ -647,9 +677,13 @@ async function handleChatStream(
     // done 统一由 finally 的 finishWatchers 广播（成功与出错路径都以 done 收尾）
   } catch (err) {
     console.error("[流式出错]", err);
+    const message = err instanceof Error ? err.message : String(err);
+    // 失败落库（单独字段，不写 history——错误发生时 history 可能停在
+    // "assistant 带 tool_calls 但缺 tool 结果"的中间态，塞消息会让协议永久非法）
+    session.lastRunError = message;
     broadcast(session, {
       type: "error",
-      message: err instanceof Error ? err.message : String(err),
+      message,
       sessionId: session.id,
     });
   } finally {
@@ -672,15 +706,75 @@ function handleStopSession(res: http.ServerResponse, sessionId: string): void {
     // 中止在途的 LLM 请求：点停止不再等本轮生成完（历史最长的 300s 超时）
     s.runAbort?.abort();
     // 挂起的批准不再等：立即按拒绝处理，让在途轮次尽快走到取消出口
-    for (const [callId, entry] of pendingApprovals) {
+    for (const [key, entry] of pendingApprovals) {
       if (entry.sessionId === s.id) {
-        pendingApprovals.delete(callId);
+        pendingApprovals.delete(key);
         entry.resolve(false);
       }
     }
     runWithLogSession(s.id, () => logEvent("stop_requested", { sessionId: s.id }));
   }
   return void sendJson(res, 200, { ok: true });
+}
+
+// —— 本机服务的跨站防护 ——
+// 没有鉴权的本地 agent：拒绝其他网页用 simple request（text/plain 等）驱动它，
+// 也挡住 DNS rebinding（Host 头不是环回名就拒绝）。
+// 显式 HOST=0.0.0.0 的局域网模式维持"无鉴权、自担风险"的既有取舍，不做环回限制。
+const LOCAL_ONLY = ["127.0.0.1", "localhost", "::1"].includes(HOST);
+const LOOPBACK_NAMES = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+
+/** 从 Host 头（缺协议）或 Origin（绝对 URL）里取主机名；解析失败返回空串 */
+function urlHostName(value: string): string {
+  try {
+    return new URL(value).hostname;
+  } catch {
+    return "";
+  }
+}
+
+/** /api 请求的跨站校验：命中返回 true（已回 403/415） */
+function rejectCrossSite(req: http.IncomingMessage, res: http.ServerResponse, p: string): boolean {
+  if (!p.startsWith("/api")) return false;
+  // 写操作强制 application/json：simple request 不触发预检，是跨站网页驱动本机 agent 的主要入口
+  if (req.method === "POST" || req.method === "PUT") {
+    const type = String(req.headers["content-type"] ?? "").toLowerCase();
+    if (!type.startsWith("application/json")) {
+      sendJson(res, 415, { error: "Content-Type 必须是 application/json" });
+      return true;
+    }
+  }
+  if (LOCAL_ONLY) {
+    if (!LOOPBACK_NAMES.has(urlHostName(`http://${req.headers.host ?? ""}`))) {
+      sendJson(res, 403, { error: "Host 不被允许" });
+      return true;
+    }
+    const origin = req.headers.origin;
+    if (origin && !LOOPBACK_NAMES.has(urlHostName(origin))) {
+      sendJson(res, 403, { error: "Origin 不被允许" });
+      return true;
+    }
+  }
+  return false;
+}
+
+/** 撤销会话级放行的工具（"本会话允许"的撤回入口） */
+async function handleUnallow(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  sessionId: string,
+): Promise<void> {
+  const s = sessions.get(sessionId);
+  if (!s) return void sendJson(res, 404, { error: "会话不存在" });
+  const body = await readBody(req, res);
+  if (body === null) return;
+  try {
+    const tool = String(JSON.parse(body).tool ?? "");
+    if (tool) s.allowedTools.delete(tool);
+    return void sendJson(res, 200, { ok: true, allowedTools: [...s.allowedTools] });
+  } catch {
+    return void sendJson(res, 400, { error: "请求体不是合法 JSON" });
+  }
 }
 
 /** 请求分发：所有 handler 都从这里走，统一接住异步异常（否则 unhandledRejection 会把进程带崩） */
@@ -690,6 +784,8 @@ async function handleRequest(
 ): Promise<void> {
   const url = new URL(req.url ?? "/", `http://localhost:${PORT}`);
   const p = url.pathname;
+
+  if (rejectCrossSite(req, res, p)) return;
 
   if (req.method === "GET" && p === "/api/meta") {
     // 前端 Header 展示用：当前模型名（零配置默认；BYOK 选择在 Header 下拉里，不回传这里）
@@ -720,14 +816,19 @@ async function handleRequest(
         updatedAt: s.updatedAt,
         messageCount: displayMessages(s).length,
         workspaceDir: s.workspaceDir,
+        busy: s.busy, // 刷新后前端据此恢复后台会话的观看（spinner/待批提醒）
       }));
     return void sendJson(res, 200, { sessions: list });
   }
 
   const sessionMatch = p.match(/^\/api\/sessions\/([a-zA-Z0-9_-]+)$/);
   const stopMatch = p.match(/^\/api\/sessions\/([a-zA-Z0-9_-]+)\/stop$/);
+  const unallowMatch = p.match(/^\/api\/sessions\/([a-zA-Z0-9_-]+)\/unallow$/);
   if (stopMatch && req.method === "POST") {
     return void handleStopSession(res, stopMatch[1]);
+  }
+  if (unallowMatch && req.method === "POST") {
+    return void handleUnallow(req, res, unallowMatch[1]);
   }
   if (sessionMatch && req.method === "GET") {
     const s = sessions.get(sessionMatch[1]);
@@ -738,6 +839,8 @@ async function handleRequest(
       workspaceDir: s.workspaceDir,
       busy: s.busy, // 前端据此在刷新后自动 attach 恢复观看
       messages: displayMessages(s),
+      lastRunError: s.lastRunError, // 有值：上次运行以错误收尾（前端渲染错误气泡）
+      allowedTools: [...s.allowedTools], // "本会话允许"的放行清单（可撤销）
     });
   }
   if (sessionMatch && req.method === "DELETE") {
@@ -748,9 +851,9 @@ async function handleRequest(
         return void sendJson(res, 409, { error: "会话正在执行中，请先停止再删除" });
       }
       // 清理该会话的挂起审批：前端已无弹窗，留着只能等 120s 超时
-      for (const [callId, entry] of pendingApprovals) {
+      for (const [key, entry] of pendingApprovals) {
         if (entry.sessionId === s.id) {
-          pendingApprovals.delete(callId);
+          pendingApprovals.delete(key);
           entry.resolve(false);
         }
       }
@@ -807,16 +910,18 @@ function lanUrls(): string[] {
   return urls;
 }
 
-// Ctrl+C 退出前把所有会话的完整轨迹落盘，避免内存会话随进程消失。
+// Ctrl+C / 容器停止前把所有会话的完整轨迹落盘，避免内存会话随进程消失。
 // 与 DELETE 路径同一瘦身（snapshotHistory 剥掉 trace/hidden）：裸写 s.history 会让
 // snapshot 占据日志的大头（此前实测 475KB/771KB）
-process.on("SIGINT", () => {
+function snapshotAllAndExit(): void {
   for (const s of sessions.values()) {
     setLogSession(s.id);
     logEvent("history_snapshot", { sessionId: s.id, title: s.title, history: snapshotHistory(s.history) });
   }
   process.exit(0);
-});
+}
+process.on("SIGINT", snapshotAllAndExit);
+process.on("SIGTERM", snapshotAllAndExit);
 
 // 默认只监听本机。练习项目没有鉴权：绑 0.0.0.0 等于把"能执行命令的 agent"暴露给整个
 // 局域网，确需局域网访问时显式设 HOST=0.0.0.0 并自行承担风险

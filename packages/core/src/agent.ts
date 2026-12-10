@@ -60,6 +60,12 @@ const MAX_STEPS_PREFIX = "已达到最大轮数";
 // 前端与日志报告优先读 code，正则只作旧事件（无 code 字段）的回退
 const POLICY_REJECT_RE = /^(错误：当前处于只读模式|用户未批准)/;
 
+/** 工具结果的策略标记：只读禁用/用户未批准 = policy（不计为故障）；取消单独标记 */
+function resultCode(text: string): "policy" | "cancelled" | undefined {
+  if (/^错误：任务已取消/.test(text)) return "cancelled";
+  return POLICY_REJECT_RE.test(text) ? "policy" : undefined;
+}
+
 // —— 防"只表态不行动"的第二道防线：目标完成校验（对齐 ZCode 的 targetCompletionVerification）——
 // 自然终止下"模型纯文本停住"≠"任务完成"（2026-12-09 真实模型两次复现："我先做一轮环境侦察…"
 // "我先看一下项目结构。"→ 0 工具调用，强化提示词拦不住）。ZCode 的解法不是规则猜测，而是：
@@ -173,6 +179,8 @@ export interface RunOptions {
   mode?: AgentMode;
   /** 本次任务的工作区（沙箱）；不传 = 默认本项目根目录 */
   sandbox?: Sandbox;
+  /** 会话标识（可选）：工具用它隔离共享缓存/检查点，多会话并行时不互相污染 */
+  sessionId?: string;
   /** confirm 模式下等待用户批准；resolve(false) = 拒绝。不提供则危险工具一律按拒绝处理 */
   requestApproval?: (r: {
     callId: string;
@@ -253,6 +261,7 @@ async function executeWorkCall(
       tool: call.function.name,
       ok: false,
       latencyMs: 0,
+      code: "policy",
       ...tag,
     });
     return { call, result: msg, latencyMs: 0 };
@@ -270,6 +279,7 @@ async function executeWorkCall(
         tool: call.function.name,
         ok: false,
         latencyMs: 0,
+        code: "cancelled",
         ...tag,
       });
       return { call, result: msg, latencyMs: 0 };
@@ -304,6 +314,7 @@ async function executeWorkCall(
         tool: call.function.name,
         ok: false,
         latencyMs: 0,
+        code: "policy",
         ...tag,
       });
       return { call, result: msg, latencyMs: 0 };
@@ -316,6 +327,7 @@ async function executeWorkCall(
   const latencyMs = Date.now() - startedAt;
   // 完成即推送全文（截断交由前端折叠展示；并行时按完成顺序到达，前端用 callId 配对发起行）。
   // code 是结构化的策略拒绝标记：前端/日志统计读它，不再各自用中文正则猜文案
+  const code = resultCode(result);
   onEvent?.({
     type: "tool_result",
     text: result,
@@ -323,7 +335,7 @@ async function executeWorkCall(
     tool: call.function.name,
     ok: !isToolError(result),
     latencyMs,
-    ...(POLICY_REJECT_RE.test(result) ? { code: "policy" as const } : {}),
+    ...(code ? { code } : {}),
     ...tag,
   });
   return { call, result, latencyMs };
@@ -337,6 +349,11 @@ async function executeWorkCall(
  * shouldStop：协作式取消——每轮开始前检查一次（工具批次执行完才回到轮边界，
  * 保证 history 始终处于协议合法的状态）。
  */
+
+// 兜底 callId 的全局自增：callId 是前端轨迹配对与服务端审批表的键，
+// 固定格式 call_auto_<step>_<i> 在并发会话间必然撞车，这里保证跨运行唯一
+let autoCallSeq = 0;
+
 export async function runAgent(
   config: LLMConfig,
   history: ChatMessage[],
@@ -374,6 +391,9 @@ export async function runAgent(
   // 回看轨迹：统一收集出口。answer 事件不进轨迹（它自己会变成 assistant 消息，存了就重复），
   // 各 return 前把 trace 回填到 userMsg 上
   const trace: TraceItem[] = [];
+  // 本运行内已用过的 callId：模型/网关跨步复用 id 会让前端 tree.index 互相覆盖、
+  // 服务端审批表串行，重复时改发全局兜底 id
+  const usedCallIds = new Set<string>();
   const emit = (e: AgentEvent): void => {
     if (e.type !== "answer") trace.push(e);
     // 事件消费方（SSE 连接/自定义回调）抛异常不能带崩循环：轨迹已经入了 trace，
@@ -518,6 +538,7 @@ export async function runAgent(
 
   const ctx: ToolContext = {
     sandbox,
+    sessionId: options.sessionId,
     // 防线①：已达深度上限的层级不再拿到 spawn 工具（最深层连"继续派活"的选项都看不见）
     extraTools: depth < MAX_SPAWN_DEPTH ? [spawnAgentTool] : undefined,
   };
@@ -580,14 +601,20 @@ export async function runAgent(
       assistant.tool_calls = undefined;
       if (typeof assistant.content !== "string") assistant.content = "";
     } else {
-      assistant.tool_calls = assistant.tool_calls.map((c, i) => ({
-        id: String(c?.id || `call_auto_${step}_${i}`),
-        type: "function" as const,
-        function: {
-          name: String(c?.function?.name ?? ""),
-          arguments: String(c?.function?.arguments ?? "{}"),
-        },
-      }));
+      assistant.tool_calls = assistant.tool_calls.map((c) => {
+        let id = String(c?.id || `call_auto_${++autoCallSeq}`);
+        // 同一 run 内 id 必须唯一（模型重复/兜底撞车时换一个）
+        while (usedCallIds.has(id)) id = `call_auto_${++autoCallSeq}`;
+        usedCallIds.add(id);
+        return {
+          id,
+          type: "function" as const,
+          function: {
+            name: String(c?.function?.name ?? ""),
+            arguments: String(c?.function?.arguments ?? "{}"),
+          },
+        };
+      });
     }
     // 思考过程：网关每轮返回 reasoning 摘要，作为轨迹事件展示（实时与回看都可见）
     if (reasoning) {
@@ -713,11 +740,13 @@ export async function runAgent(
 
     // 回填仍按原始调用顺序（tool_call_id 一一对应，协议要求）
     for (const { call, result, latencyMs } of results) {
+      const code = resultCode(result);
       logEvent("tool_result", {
         round: step,
         tool: call.function.name,
         ok: !isToolError(result), // executeTool 约定：错误以"错误："开头返回
         latencyMs,
+        ...(code ? { code } : {}),
         resultPreview: result.slice(0, 300),
       });
       history.push({ role: "tool", tool_call_id: call.id, content: result });

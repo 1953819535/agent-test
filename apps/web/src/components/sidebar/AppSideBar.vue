@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button";
 import ModeSwitcher from "./ModeSwitcher.vue";
 import NewWorkspaceDialog from "./NewWorkspaceDialog.vue";
 import SessionListItem from "./SessionListItem.vue";
-import { deleteSession, openSession, store } from "@/store.js";
+import { deleteSession, notify, openSession, store } from "@/store.js";
 
 const props = defineProps({
   drawerOpen: { type: Boolean, default: false },
@@ -37,9 +37,16 @@ function askDelete(s) {
   deleteId.value = s.id;
 }
 
-function pickSession(id) {
-  void openSession(id);
+async function pickSession(id) {
+  const r = await openSession(id);
   emit("navigate");
+  if (r !== true) {
+    notify(
+      "warn",
+      "打开会话失败",
+      r === "gone" ? "会话已不存在（服务重启或已删除）" : "网络异常，请稍后重试",
+    );
+  }
 }
 
 function confirmDelete() {

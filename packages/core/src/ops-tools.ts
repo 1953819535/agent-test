@@ -5,7 +5,7 @@
  * 安全设计：
  *   - 路径沙箱：文件操作的路径经 ctx.sandbox 限定在会话工作区内；
  *     run_command 仅以 cwd 限定起点，shell 本身可访问任意路径，不构成隔离（真隔离需进程级沙箱）
- *   - git 检查点：首次写操作前自动提交当前状态（每个工作区一份），git_rollback 一键撤销
+ *   - git 检查点：首次写操作前自动提交当前状态（每个"工作区+会话"一份），git_rollback 一键撤销
  *   - 输出截断：命令输出超长时截断，防止撑爆上下文
  */
 
@@ -16,7 +16,6 @@ import path from "node:path";
 
 import type { Tool, ToolContext } from "./tools.js";
 import { logEvent } from "./logger.js";
-import type { Sandbox } from "./paths.js";
 
 const execFileAsync = promisify(execFile);
 const execAsync = promisify(exec);
@@ -49,36 +48,44 @@ async function git(
 
 // ---------- git 检查点：agent 首次改动前的状态快照 ----------
 
-/** 每个工作区一份检查点：工作区根 → 首次改动前的提交 hash */
+/** 检查点按"工作区 + 会话"分键：多会话共用同一工作区时互不覆盖（rollback 不误伤其他会话的改动） */
+function checkpointKey(ctx: ToolContext): string {
+  return `${ctx.sandbox.root}\u0000${ctx.sessionId ?? ""}`;
+}
+
+/** 每个"工作区+会话"一份检查点：键 → 首次改动前的提交 hash */
 const checkpoints = new Map<string, string>();
-/** 检查点创建中的 Promise：同工作区并发写工具复用它，避免重复/并发的 git 操作 */
+/** 检查点创建中的 Promise：同键并发写工具复用它，避免重复/并发的 git 操作 */
 const inflightCheckpoints = new Map<string, Promise<string | null>>();
 
 /**
  * 首次写操作前调用一次：把当前改动提交为检查点。
- * 之后 git_rollback 回到这个点 = 撤销 agent 在该工作区内做的所有改动。
+ * 之后 git_rollback 回到这个点 = 撤销 agent 在该工作区/会话内做的所有改动。
  *
  * ⚠ 路径限定是硬要求：git 会从 cwd 向上找仓库根，本机仓库根可能停在用户主目录
  * （包含工作区之外的文件），所有 git 操作必须用 "-- ." 限定在工作区子目录内，
  * 否则 git add -A 会把主目录里的其他文件卷进暂存区。
  * 返回检查点 hash；创建失败返回 null（调用方应在结果里提示无法回滚）。
  */
-async function ensureCheckpoint(sandbox: Sandbox): Promise<string | null> {
-  const saved = checkpoints.get(sandbox.root);
+async function ensureCheckpoint(ctx: ToolContext): Promise<string | null> {
+  const key = checkpointKey(ctx);
+  const saved = checkpoints.get(key);
   if (saved) return saved;
   // 同一轮的并发写工具（提示词鼓励"新建多个文件一轮内发完"）会同时走到这里：
   // 缓存"进行中的 Promise"而不是只缓存结果，让它们复用同一次 git 操作——
   // 否则两次 git add 并发会在 Windows 上撞 index.lock，检查点静默失败、回滚能力丢失
-  const running = inflightCheckpoints.get(sandbox.root);
+  const running = inflightCheckpoints.get(key);
   if (running) return running;
-  const p = createCheckpoint(sandbox).finally(() => inflightCheckpoints.delete(sandbox.root));
-  inflightCheckpoints.set(sandbox.root, p);
+  const p = createCheckpoint(ctx).finally(() => inflightCheckpoints.delete(key));
+  inflightCheckpoints.set(key, p);
   return p;
 }
 
-/** 真正的检查点创建：同工作区的并发调用经 ensureCheckpoint 去重，这里只会被执行一次 */
-async function createCheckpoint(sandbox: Sandbox): Promise<string | null> {
+/** 真正的检查点创建：同会话的并发调用经 ensureCheckpoint 去重，这里只会被执行一次 */
+async function createCheckpoint(ctx: ToolContext): Promise<string | null> {
+  const sandbox = ctx.sandbox;
   await git(sandbox.root, ["add", "-A", "--", "."]);
+  const before = await git(sandbox.root, ["rev-parse", "HEAD"]);
   // commit 也带 pathspec：外层仓库（本机仓库根可能停在用户主目录）里已暂存的工作区外
   // 改动不能被卷进检查点提交，仓库钩子也只在该路径上触发
   const commit = await git(sandbox.root, [
@@ -97,11 +104,24 @@ async function createCheckpoint(sandbox: Sandbox): Promise<string | null> {
     return null;
   }
   const hash = head.stdout.trim();
-  checkpoints.set(sandbox.root, hash);
+  const beforeHash = before.code === 0 ? before.stdout.trim() : "";
+  // 没有产生新提交：工作区本来就干净时 HEAD 仍是有效回滚点；
+  // 否则说明 commit 失败（缺 user.name / 钩子拒绝等），不能承诺"改动保存在检查点里"
+  if (hash === beforeHash) {
+    const dirty = await git(sandbox.root, ["status", "--porcelain", "--", "."]);
+    if (dirty.stdout.trim()) {
+      logEvent("git_checkpoint_failed", {
+        workspace: sandbox.root,
+        reason: (commit.stderr || commit.stdout || "commit 未产生新提交").slice(0, 200),
+      });
+      return null;
+    }
+  }
+  checkpoints.set(checkpointKey(ctx), hash);
   logEvent("git_checkpoint", {
     workspace: sandbox.root,
     commit: hash,
-    commitMade: commit.code === 0,
+    commitMade: hash !== beforeHash,
   });
   return hash;
 }
@@ -127,7 +147,7 @@ const writeFileTool: Tool = {
   async execute(args, ctx) {
     const filePath = ctx.sandbox.safePath(String(args.path ?? ""));
     const content = String(args.content ?? "");
-    const checkpoint = await ensureCheckpoint(ctx.sandbox);
+    const checkpoint = await ensureCheckpoint(ctx);
     await mkdir(path.dirname(filePath), { recursive: true });
     const existed = await readFile(filePath, "utf8")
       .then(() => true)
@@ -175,8 +195,8 @@ const editFileTool: Tool = {
       return `错误：oldText 匹配到 ${hits} 处。请在 oldText 前后多带一些上下文，使其在文件中唯一`;
     }
 
-    const checkpoint = await ensureCheckpoint(ctx.sandbox);
-    await writeFile(filePath, original.replace(oldText, newText), "utf8");
+    const checkpoint = await ensureCheckpoint(ctx);
+    await writeFile(filePath, original.replace(oldText, () => newText), "utf8");
     const rel = ctx.sandbox.rel(filePath);
     logEvent("file_edit", { path: rel });
     return (
@@ -277,7 +297,7 @@ const gitRollbackTool: Tool = {
     "回滚到本工作区首次改动前的检查点：恢复 agent 改动过的已有文件（agent 新建的文件不会被删除，需手动清理；你自己此前的改动保存在检查点提交里，不会丢失）",
   parameters: { type: "object", properties: {} },
   async execute(_args, ctx) {
-    const hash = checkpoints.get(ctx.sandbox.root);
+    const hash = checkpoints.get(checkpointKey(ctx));
     if (!hash) {
       return "错误：本工作区还没有创建过回滚点（尚未发生过写操作）";
     }
@@ -316,7 +336,7 @@ const deleteFileTool: Tool = {
         return `错误：${args.path} 是非空目录（${entries.length} 项）。delete_file 只删文件或空目录；确要递归删除请先向用户说明，再用 run_command 执行`;
       }
     }
-    const checkpoint = await ensureCheckpoint(ctx.sandbox);
+    const checkpoint = await ensureCheckpoint(ctx);
     if (st.isDirectory()) await rmdir(filePath);
     else await unlink(filePath);
     const rel = ctx.sandbox.rel(filePath);

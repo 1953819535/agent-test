@@ -1,8 +1,9 @@
 <!-- src/components/sidebar/ModeSwitcher.vue -->
 <script setup>
 import { computed, ref } from "vue";
-import { LockIcon, ShieldCheckIcon, ZapIcon } from "@lucide/vue";
-import { changeMode, store } from "@/store.js";
+import { LockIcon, ShieldCheckIcon, XIcon, ZapIcon } from "@lucide/vue";
+import { Button } from "@/components/ui/button";
+import { changeMode, revokeAllowedTool, store } from "@/store.js";
 
 const MODE_OPTIONS = [
   {
@@ -30,6 +31,22 @@ const activeLabel = computed(
   () => MODE_OPTIONS.find((m) => m.value === store.mode)?.label ?? "",
 );
 
+// 切到自动模式 = 全局解除危险操作确认：二次确认，避免一键误触
+const confirmingAuto = ref(false);
+let autoTimer = null;
+
+function pick(mode) {
+  if (mode === "auto" && store.mode !== "auto" && !confirmingAuto.value) {
+    confirmingAuto.value = true;
+    clearTimeout(autoTimer);
+    autoTimer = setTimeout(() => (confirmingAuto.value = false), 4000);
+    return;
+  }
+  confirmingAuto.value = false;
+  clearTimeout(autoTimer);
+  changeMode(mode);
+}
+
 function onKeydown(index, e) {
   let nextIndex = null;
   if (e.key === "ArrowRight" || e.key === "ArrowDown") {
@@ -39,7 +56,7 @@ function onKeydown(index, e) {
   }
   if (nextIndex == null) return;
   e.preventDefault();
-  changeMode(MODE_OPTIONS[nextIndex].value);
+  pick(MODE_OPTIONS[nextIndex].value);
   btnRefs.value[nextIndex]?.focus();
 }
 </script>
@@ -74,7 +91,7 @@ function onKeydown(index, e) {
             : 'text-muted-foreground hover:text-foreground'
         "
         :title="m.tip"
-        @click="changeMode(m.value)"
+        @click="pick(m.value)"
         @keydown="onKeydown(idx, $event)"
       >
         <component
@@ -90,6 +107,47 @@ function onKeydown(index, e) {
         />
         <span>{{ m.label }}</span>
       </button>
+    </div>
+
+    <!-- 已放行的危险工具：可见、可撤销（"本会话允许"的入口在审批卡） -->
+    <div
+      v-if="store.allowedTools.length"
+      class="mt-1.5 flex flex-wrap items-center gap-1 px-0.5"
+    >
+      <span class="text-[11px] text-muted-foreground">已放行：</span>
+      <button
+        v-for="t in store.allowedTools"
+        :key="t"
+        type="button"
+        class="inline-flex items-center gap-0.5 rounded-full bg-success/10 px-1.5 py-0.5 text-[10px] font-medium text-success-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+        :title="`撤销「${t}」的会话级放行`"
+        @click="revokeAllowedTool(t)"
+      >
+        {{ t }}
+        <XIcon class="size-2.5" />
+      </button>
+    </div>
+
+    <!-- 自动模式二次确认：选中前明确提示"不再询问" -->
+    <div
+      v-if="confirmingAuto"
+      class="mt-1.5 flex items-center justify-between gap-2 rounded-md border border-warning/40 bg-warning/10 px-2 py-1.5"
+    >
+      <span class="text-[11px] text-warning-foreground"
+        >危险操作将不再询问，确认切换？</span
+      >
+      <div class="flex flex-none gap-1">
+        <Button size="sm" class="h-6 px-2 text-[11px]" @click="pick('auto')"
+          >确认</Button
+        >
+        <Button
+          size="sm"
+          variant="outline"
+          class="h-6 px-2 text-[11px]"
+          @click="confirmingAuto = false"
+          >取消</Button
+        >
+      </div>
     </div>
   </div>
 </template>

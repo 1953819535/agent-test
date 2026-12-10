@@ -1,5 +1,5 @@
 // src/composables/useImeTextarea.js
-import { nextTick, ref, watch } from "vue";
+import { nextTick, onUnmounted, ref, watch } from "vue";
 
 export function resolveTextareaElement(target) {
   if (!target) return null;
@@ -22,6 +22,18 @@ export function useImeTextarea({ elRef, model, maxHeight = 176, onSubmit }) {
   }
 
   watch(model, syncHeight, { immediate: true });
+
+  // 窗口宽度变化会改变折行数：inline height 需要重算（节流，避免拖动窗口时抖动）
+  let resizeTimer = null;
+  function onWindowResize() {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(syncHeight, 120);
+  }
+  if (typeof window !== "undefined") window.addEventListener("resize", onWindowResize);
+  onUnmounted(() => {
+    clearTimeout(resizeTimer);
+    if (typeof window !== "undefined") window.removeEventListener("resize", onWindowResize);
+  });
 
   function onCompositionStart() {
     composing.value = true;

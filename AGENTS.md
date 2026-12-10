@@ -6,7 +6,8 @@
 ## 常用命令
 
 - `pnpm test` —— 类型检查 + e2e 全量回归（stub 网关，不消耗真实配额，改动后必跑）
-- `pnpm dev` —— 起 server（3000）；`pnpm web` —— 起 web 开发服务（5173，代理 /api）
+- `pnpm start` —— server（3000）+ vite（5173，代理 /api）并行；`pnpm serve` —— 只起 server
+- `pnpm dev "问题"` —— 终端 CLI 聊天（不带参数会打印用法并退出）
 - `pnpm web:build` —— 构建前端到 apps/web/dist（server 优先伺服 dist）
 - `pnpm --filter @agent/server exec tsx scripts/demo-ui.mjs` —— stub 演示（浏览器 UI 验证用，不耗配额）
 - 日志分析工具：让 agent 调用 `analyze_logs`

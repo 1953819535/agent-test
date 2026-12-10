@@ -135,7 +135,7 @@ watch(
           class="size-3.5 text-warning"
         />
         <MinusIcon
-          v-else-if="props.row.state === 'rejected'"
+          v-else-if="props.row.state === 'rejected' || props.row.policy"
           class="size-3.5 text-muted-foreground"
         />
         <XIcon v-else class="size-3.5 text-destructive" />
@@ -190,7 +190,7 @@ watch(
           </span>
           <span
             v-if="hasChildConfirm && !open"
-            class="rounded-full bg-warning/15 px-1.5 py-0.2 text-[10px] font-medium text-warning"
+            class="rounded-full bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning-foreground"
           >
             待批准
           </span>
@@ -255,12 +255,11 @@ watch(
       </div>
     </div>
 
-    <!-- 危险操作批准卡 -->
+    <!-- 危险操作批准卡：面板里只读展示详情，动作统一在输入框上方的审批浮层里做 -->
     <TraceConfirmCard
       v-if="props.row.state === 'confirm'"
       :row="props.row"
-      :submitting="Boolean(props.submittingIds?.has?.(props.row.id))"
-      @approve="(id, ok, always) => emit('approve', id, ok, always)"
+      :interactive="false"
     />
   </div>
 </template>

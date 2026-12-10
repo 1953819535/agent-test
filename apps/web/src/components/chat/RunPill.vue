@@ -5,6 +5,7 @@ import {
   CheckIcon,
   ChevronRightIcon,
   Loader2Icon,
+  MinusIcon,
   ShieldAlertIcon,
   TriangleAlertIcon,
 } from "@lucide/vue";
@@ -47,7 +48,7 @@ const meta = computed(() => {
     class="inline-flex h-8 max-w-full items-center gap-2 rounded-lg border px-2.5 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
     :class="
       hasPendingConfirm
-        ? 'border-warning/50 bg-warning/10 text-warning hover:bg-warning/15'
+        ? 'border-warning/50 bg-warning/10 text-warning-foreground hover:bg-warning/15'
         : props.active
           ? 'border-accent bg-accent/60 text-accent-foreground shadow-2xs'
           : 'border-border/70 bg-muted/35 text-muted-foreground hover:border-border hover:bg-muted/70 hover:text-foreground'
@@ -73,6 +74,10 @@ const meta = computed(() => {
     <TriangleAlertIcon
       v-else-if="stats.failed"
       class="size-3.5 flex-none text-warning"
+    />
+    <MinusIcon
+      v-else-if="stats.rejected"
+      class="size-3.5 flex-none text-muted-foreground"
     />
     <CheckIcon
       v-else

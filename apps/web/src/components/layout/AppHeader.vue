@@ -169,8 +169,10 @@ const wsName = computed(() => (wsFull.value ? shortDir(wsFull.value) : ""));
         "
         :aria-pressed="store.panelOpen"
         :disabled="!props.hasAnyTrace"
-        title="执行过程"
-        aria-label="执行过程"
+        :title="props.hasAnyTrace ? '执行过程' : '还没有执行过程'"
+        :aria-label="
+          props.hasPendingConfirm ? '执行过程（有危险操作待批准）' : '执行过程'
+        "
         @click="emit('toggle-panel')"
       >
         <PanelRightIcon class="size-4" />

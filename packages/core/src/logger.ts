@@ -17,12 +17,12 @@ import path from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { workspaceRoot } from "./paths.js";
 
-/** 日志目录：AGENT_LOG_DIR 可覆盖（测试/演示脚本写临时目录，避免污染正式日志） */
-const LOG_DIR_ENV = process.env.AGENT_LOG_DIR;
-
-/** 写入口径的唯一来源：log-report（analyze_logs）也调它，保证"写哪读哪" */
+/** 写入口径的唯一来源：log-report（analyze_logs）也调它，保证"写哪读哪"。
+ *  运行时读取 AGENT_LOG_DIR（而非模块顶层）：.env 由 loadConfig 在启动时才注入，
+ *  顶层求值会拿不到覆盖值（测试/演示脚本的临时目录就失效了） */
 export function logDir(): string {
-  return LOG_DIR_ENV ? path.resolve(LOG_DIR_ENV) : path.join(workspaceRoot(), "logs");
+  const dir = process.env.AGENT_LOG_DIR;
+  return dir ? path.resolve(dir) : path.join(workspaceRoot(), "logs");
 }
 
 /** 日志文件名：按本地日期切分（UTC+8 下凌晨 0-8 点不会写进"昨天"） */

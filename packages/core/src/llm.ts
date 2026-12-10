@@ -44,8 +44,12 @@ export interface TraceItem {
   tool?: string;
   ok?: boolean;
   latencyMs?: number;
-  /** 结构化结果分类：policy = 策略拒绝（只读禁用/用户未批准，非故障）。前端与日志统计读字段，不猜文案 */
-  code?: "policy";
+  /**
+   * 结构化结果分类：policy = 策略拒绝（只读禁用/用户未批准，非故障）；
+   * cancelled = 取消导致的未执行（连接断开/停止，也不计为故障）。
+   * 前端与日志统计读字段，不猜文案
+   */
+  code?: "policy" | "cancelled";
   argsText?: string;
   agentId?: string;
   parentCallId?: string;

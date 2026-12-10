@@ -5,7 +5,7 @@ import { ArrowUpIcon, Loader2Icon, SquareIcon } from "@lucide/vue";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useImeTextarea } from "@/composables/useImeTextarea.js";
-import { sessionRunning, store } from "@/store.js";
+import { notify, sessionRunning, store } from "@/store.js";
 import { activeToolRow, argSummary } from "@/trace-format.js";
 
 const model = defineModel({ type: String, default: "" });
@@ -41,6 +41,14 @@ watch(busy, (running) => {
   if (!running) stopping.value = false;
 });
 
+// 切到另一个会话后，停止按钮的"请求已发出"状态不能沿用上一个会话的
+watch(
+  () => store.currentSessionId,
+  () => {
+    stopping.value = false;
+  },
+);
+
 function submit() {
   const text = model.value.trim();
   if (!text || busy.value) return;
@@ -51,6 +59,11 @@ function submit() {
 
 function handleStop() {
   if (stopping.value) return;
+  // 新会话的 id 还没下发（session 事件未到）时无法定向停止：明确提示而不是静默吞掉
+  if (!store.currentSessionId) {
+    notify("info", "会话还在创建中", "拿到会话 id 后再停止；若一直无法停止请刷新页面");
+    return;
+  }
   stopping.value = true;
   emit("stop");
 }
@@ -115,11 +128,11 @@ defineExpose({ focus });
       </div>
 
       <p
-        class="mt-1.5 flex items-center justify-center gap-1.5 text-center text-[11px] text-muted-foreground/85"
+        class="mt-1.5 flex items-center justify-center gap-1.5 text-center text-[11px] text-muted-foreground"
         aria-live="polite"
       >
         <Loader2Icon v-if="busy" class="size-3 flex-none animate-spin" />
-        <span class="min-w-0 truncate font-mono">{{ hint }}</span>
+        <span class="min-w-0 truncate font-mono" :title="hint">{{ hint }}</span>
       </p>
     </div>
   </footer>

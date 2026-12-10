@@ -1,6 +1,6 @@
 <!-- src/App.vue -->
 <script setup>
-import { onMounted, onUnmounted, ref } from "vue";
+import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { Toaster } from "@/components/ui/sonner";
 
 import AppHeader from "@/components/layout/AppHeader.vue";
@@ -20,6 +20,15 @@ const { hasPendingConfirm, panelIsLive, hasAnyTrace, initApp } =
   useAppBootstrap();
 
 const mobileNavOpen = ref(false);
+const traceAside = ref(null);
+
+// 窄屏执行过程是覆盖抽屉（模态）：打开时把焦点移进去，避免 Tab 走到被遮住的主区
+watch(
+  () => isNarrow.value && store.panelOpen,
+  (open) => {
+    if (open) nextTick(() => traceAside.value?.focus());
+  },
+);
 
 function onKeydown(e) {
   if (e.key !== "Escape" || e.defaultPrevented) return;
@@ -64,7 +73,11 @@ onUnmounted(() => {
       @close-drawer="mobileNavOpen = false"
     />
 
-    <section class="flex min-w-0 flex-1 flex-col bg-background">
+    <!-- 抽屉打开时主区不可聚焦/不可读屏（窄屏面板与移动端会话抽屉都算模态） -->
+    <section
+      class="flex min-w-0 flex-1 flex-col bg-background"
+      :inert="(isNarrow && store.panelOpen) || (isMobile && mobileNavOpen)"
+    >
       <AppHeader
         :mobile-nav-open="mobileNavOpen"
         :has-any-trace="hasAnyTrace"
@@ -90,8 +103,11 @@ onUnmounted(() => {
     <Transition name="drawer">
       <aside
         v-if="store.panelOpen"
-        class="w-[420px] flex-none overflow-hidden border-l bg-background xl:w-[440px] max-[1080px]:fixed max-[1080px]:inset-y-0 max-[1080px]:right-0 max-[1080px]:z-40 max-[1080px]:w-[min(480px,92vw)] max-[1080px]:shadow-2xl"
-        role="complementary"
+        ref="traceAside"
+        :role="isNarrow ? 'dialog' : 'complementary'"
+        :aria-modal="isNarrow ? 'true' : undefined"
+        tabindex="-1"
+        class="w-[420px] flex-none overflow-hidden border-l bg-background outline-none xl:w-[440px] max-[1080px]:fixed max-[1080px]:inset-y-0 max-[1080px]:right-0 max-[1080px]:z-40 max-[1080px]:w-[min(480px,92vw)] max-[1080px]:shadow-2xl"
         aria-label="执行过程"
       >
         <TracePanel

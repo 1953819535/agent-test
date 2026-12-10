@@ -64,14 +64,23 @@ const confirmCount = computed(() =>
 
 function scrollToConfirm() {
   nextTick(() => {
-    scrollEl.value
-      ?.querySelector("[data-confirm]")
-      ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    // 队列前进后新卡追加在末尾：滚到最后一张，而不是 DOM 里的第一张
+    const nodes = scrollEl.value?.querySelectorAll("[data-confirm]");
+    const target = nodes?.[nodes.length - 1];
+    target?.scrollIntoView({
+      block: "nearest",
+      behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)")
+        .matches
+        ? "auto"
+        : "smooth",
+    });
   });
 }
 
 watch(confirmCount, (n, o) => {
   if (n > (o ?? 0)) scrollToConfirm();
+  // 审批完成后卡片卸载会让焦点掉到 body：交还给列表容器，键盘用户不用从头 Tab
+  else if (n < (o ?? 0)) nextTick(() => scrollEl.value?.focus?.());
 });
 
 watch(
@@ -208,7 +217,12 @@ watch(
       </Button>
     </div>
 
-    <div v-else ref="scrollEl" class="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+    <div
+      v-else
+      ref="scrollEl"
+      tabindex="-1"
+      class="min-h-0 flex-1 overflow-y-auto px-3 py-3 outline-none"
+    >
       <TraceNode
         v-for="row in visibleRows"
         :key="row.id"

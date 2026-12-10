@@ -19,7 +19,7 @@ const emit = defineEmits(["retry"]);
   <div v-if="props.msg.role === 'user'" class="flex flex-col gap-3">
     <div class="flex justify-end">
       <div
-        class="max-w-[82%] rounded-2xl rounded-br-sm bg-primary px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap text-primary-foreground shadow-xs"
+        class="max-w-[82%] rounded-2xl rounded-br-sm bg-primary-strong px-4 py-2.5 text-sm leading-relaxed break-words whitespace-pre-wrap text-primary-foreground shadow-xs"
       >
         {{ props.msg.content }}
       </div>
@@ -37,9 +37,9 @@ const emit = defineEmits(["retry"]);
   <div v-else class="group flex flex-col items-start gap-1.5">
     <div
       v-if="props.msg.error"
-      class="flex w-full max-w-[92%] items-start gap-2.5 rounded-xl border border-destructive/35 bg-destructive/8 px-4 py-3 text-sm text-destructive"
+      class="flex w-full max-w-[92%] items-start gap-2.5 rounded-xl border border-destructive/35 bg-destructive/8 px-4 py-3 text-sm text-foreground"
     >
-      <AlertCircleIcon class="mt-0.5 size-4 flex-none" />
+      <AlertCircleIcon class="mt-0.5 size-4 flex-none text-destructive" />
       <MarkdownRenderer :content="props.msg.content" tone="destructive" />
     </div>
 
@@ -50,7 +50,7 @@ const emit = defineEmits(["retry"]);
       :class="
         props.msg.error && props.isLast
           ? 'opacity-100'
-          : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 max-sm:opacity-100'
+          : 'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 max-sm:pointer-events-auto max-sm:opacity-100'
       "
     >
       <Button

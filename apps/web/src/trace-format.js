@@ -53,7 +53,13 @@ export function argSummary(tool, argsText) {
 /** 耗时：ms / s / m+s 三档，避免"48231ms"这种读不动的数字 */
 export function fmtMs(ms) {
   const n = Number(ms) || 0;
-  if (n >= 60_000) return `${Math.floor(n / 60_000)}m${Math.round((n % 60_000) / 1000)}s`;
+  if (n >= 59_950) {
+    // 秒级四舍五入可能进位到 60s：先取整秒再拆分钟，避免 "1m60s" / "60.0s"
+    const totalSec = Math.round(n / 1000);
+    const m = Math.floor(totalSec / 60);
+    const s = totalSec % 60;
+    return s === 0 ? `${m}m` : `${m}m${s}s`;
+  }
   return n >= 1000 ? `${(n / 1000).toFixed(1)}s` : `${n}ms`;
 }
 

@@ -12,7 +12,6 @@ agent-test/
 │   └── src/agent.ts   # 核心循环单文件内聚：系统提示词 / 主循环 / 目标校验 / spawn 工具
 ├── apps/server/       # HTTP/SSE 服务：会话管理、权限模式、事件流（无框架，原生 http）
 ├── apps/web/          # 前端：Vue 3 + Tailwind CSS + shadcn-vue（tweakcn "AstroVista" 主题，明暗双套），活动流轨迹面板
-├── apps/web-legacy/   # 旧版前端（已停用，仅作备份与参考，不随 server 托管）
 └── logs/              # 运行日志（jsonl，gitignore），analyze_logs 工具可分析
 ```
 
@@ -21,17 +20,18 @@ agent-test/
 ```bash
 pnpm install
 cp .env.example .env    # 填 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL
-pnpm dev                # 起 server（默认 3000）
-pnpm web:build          # 构建前端（dev 模式也可 pnpm web 起 5173 开发服务）
+pnpm start              # server（3000）+ vite 开发服务（5173，代理 /api）并行
+pnpm serve              # 只起 server（伺服已构建的 web/dist，默认 3000）
+pnpm web:build          # 构建前端到 apps/web/dist
 ```
 
-打开 http://localhost:3000 即可对话。文件/命令类操作默认会弹批准框（confirm 模式）。
+打开 http://localhost:5173（开发）或 http://localhost:3000（构建产物）即可对话。文件/命令类操作默认会弹批准框（confirm 模式）。
 
 不消耗真实配额的验证：
 
 ```bash
-pnpm test               # 类型检查 + e2e 全量回归（18 项断言，stub 网关）
-pnpm --filter @agent/server exec tsx scripts/demo-ui.mjs   # stub 演示，浏览器打开 3100 端口
+pnpm test               # 类型检查 + e2e 全量回归（22 项断言，stub 网关）
+pnpm --filter @agent/server exec tsx scripts/demo-ui.mjs   # stub 演示，浏览器打开 3100 端口（LLM_DELAY_MS 可调速）
 ```
 
 ## 核心设计

@@ -30,6 +30,11 @@
   /* shadcn 标准槽之外补的状态色：成功 / 等待批准（亮色取 emerald-600 / amber-600） */
   --success: oklch(0.596 0.145 163.225);
   --warning: oklch(0.646 0.222 41.116);
+  /* 状态色的"可作正文"前景：小字号在白底上达到 AA（--warning/--success 只当底色/图标/边框用） */
+  --success-foreground: oklch(0.47 0.12 163.225);
+  --warning-foreground: oklch(0.5 0.15 41.116);
+  /* 用户气泡专用深主色：白字对 L0.642 只有约 3.4:1，压深到 L0.55 后过 AA */
+  --primary-strong: oklch(0.55 0.16 38.5815);
   --border: oklch(0.8853 0 0);
   --input: oklch(0.97 0.0029 264.542);
   --ring: oklch(0.6397 0.172 36.4421);
@@ -87,6 +92,10 @@
   /* 暗色状态色取 emerald-500 / amber-500：深底上提一档亮度 */
   --success: oklch(0.696 0.17 162.48);
   --warning: oklch(0.769 0.188 70.08);
+  /* 深底上小字号正文用更亮的前景；用户气泡压深以托住白字 */
+  --success-foreground: oklch(0.76 0.14 162.48);
+  --warning-foreground: oklch(0.8 0.16 75);
+  --primary-strong: oklch(0.56 0.15 38.5815);
   --border: oklch(0.329 0 0);
   --input: oklch(0.3092 0 0);
   --ring: oklch(0.6397 0.172 36.4421);
@@ -124,6 +133,9 @@
   --color-destructive-foreground: var(--destructive-foreground);
   --color-success: var(--success);
   --color-warning: var(--warning);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-primary-strong: var(--primary-strong);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -207,7 +219,7 @@
     @apply block rounded-xs bg-destructive/10 px-1 text-destructive;
   }
   .pv-add {
-    @apply block rounded-xs bg-success/10 px-1 text-success;
+    @apply block rounded-xs bg-success/10 px-1 text-success-foreground;
   }
   .pv-cmd {
     @apply font-mono;
@@ -255,4 +267,20 @@
     background-color 0.25s ease,
     border-color 0.25s ease,
     color 0.25s ease !important;
+}
+
+/* 前庭敏感用户：关闭位移/淡入过渡与无限动画（无障碍基线） */
+@media (prefers-reduced-motion: reduce) {
+  .drawer-enter-active,
+  .drawer-leave-active,
+  .fade-enter-active,
+  .fade-leave-active,
+  .theme-anim,
+  .theme-anim * {
+    transition: none !important;
+  }
+  .animate-spin,
+  .animate-pulse {
+    animation: none;
+  }
 }

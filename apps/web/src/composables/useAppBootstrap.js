@@ -1,6 +1,7 @@
 // src/composables/useAppBootstrap.js
 import { computed } from "vue";
 import {
+  attachSession,
   loadMeta,
   loadMode,
   loadModels,
@@ -39,8 +40,15 @@ export function useAppBootstrap() {
     try {
       await loadSessions();
       if (store.currentSessionId) {
-        const ok = await openSession(store.currentSessionId).catch(() => false);
-        if (!ok) setSession(null);
+        const r = await openSession(store.currentSessionId).catch(() => false);
+        // 只有会话确实不存在（404）才清掉本地 id；网络失败保留，下次启动重试
+        if (r === "gone") setSession(null);
+      }
+      // 刷新后恢复所有在跑会话的观看：后台 spinner 与待批提醒需要本地的 run 状态
+      for (const s of store.sessions) {
+        if (s.busy && s.id !== store.currentSessionId && !store.runs[s.id]) {
+          void attachSession(s.id);
+        }
       }
     } catch {
       // 由 store 内部或后续交互按需重试

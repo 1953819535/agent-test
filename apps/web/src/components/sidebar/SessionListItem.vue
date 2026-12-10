@@ -39,7 +39,7 @@ const emit = defineEmits(["select", "delete"]);
       <span class="min-w-0 flex-1 truncate">{{ props.session.title }}</span>
       <span
         v-if="props.pendingConfirm > 0"
-        class="flex-none rounded-full bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning"
+        class="flex-none rounded-full bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning-foreground"
       >
         {{ props.pendingConfirm }} 待批
       </span>
@@ -55,7 +55,7 @@ const emit = defineEmits(["select", "delete"]);
     <Button
       variant="ghost"
       size="icon"
-      class="size-6 flex-none text-muted-foreground opacity-0 transition-opacity hover:bg-background/80 hover:text-destructive group-hover:opacity-100 group-focus-within:opacity-100 max-sm:opacity-100"
+      class="pointer-events-none size-6 flex-none text-muted-foreground opacity-0 transition-opacity hover:bg-background/80 hover:text-destructive group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 max-sm:pointer-events-auto max-sm:opacity-100"
       title="删除会话"
       :aria-label="`删除会话 ${props.session.title}`"
       @click="emit('delete', props.session)"
