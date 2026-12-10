@@ -267,13 +267,12 @@ export function activeWorkspace() {
  *   rows     活动流行（思考 / 工具调用，按发生顺序）
  *   index    行 id → 行对象（tool_result / confirm_request 按 callId O(1) 配对）
  *   summary  运行级统计（服务端 summary 事件）
- *   version  每次事件 +1：供 watch 触发滚动等副作用（树是深层嵌套数组，length 不可靠）
  *
  * 层级规则：事件带 parentCallId → 挂到那次 spawn_agent 调用行的 children（子 agent 事件）；
  * 不带 → 根层。
  */
 function newTree(live) {
-  return { rows: [], index: {}, summary: null, version: 0, live };
+  return { rows: [], index: {}, summary: null, live };
 }
 
 /** 事件落到哪个列表：子 agent 事件 → spawn 调用行的 children；根层 → rows */
@@ -287,7 +286,6 @@ function baseList(tree, ev) {
  * 实时流（sendMessage）与历史回看（rowsFromTrace）共用同一套逻辑，两条路径渲染结果一致。
  */
 function applyTraceEvent(tree, ev) {
-  tree.version += 1;
   const agentId = ev.agentId ?? "root";
   const depth = ev.depth ?? 0;
   const base = baseList(tree, ev);
