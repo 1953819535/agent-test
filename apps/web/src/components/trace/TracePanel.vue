@@ -130,9 +130,10 @@ watch(
         {{ statsText }}
       </span>
 
-      <div class="flex items-center gap-1">
+      <div class="flex items-center gap-1.5">
+        <!-- 分段控件与侧栏模式切换器同一套视觉：muted 轨道 + 浮起选中片，无边框盒 -->
         <div
-          class="inline-flex rounded-md border bg-background/70 p-0.5"
+          class="inline-flex items-center rounded-lg bg-muted/60 p-0.5"
           role="group"
           aria-label="轨迹筛选"
         >
@@ -140,10 +141,10 @@ watch(
             v-for="tab in FILTER_TABS"
             :key="tab.value"
             type="button"
-            class="rounded px-1.5 py-0.5 text-[11px] transition-colors"
+            class="rounded-md px-2.5 py-1 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
             :class="
               filter === tab.value
-                ? 'bg-accent font-medium text-accent-foreground'
+                ? 'bg-background shadow-sm font-medium text-foreground'
                 : 'text-muted-foreground hover:text-foreground'
             "
             :aria-pressed="filter === tab.value"
