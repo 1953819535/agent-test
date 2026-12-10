@@ -1,0 +1,137 @@
+<!-- src/components/sidebar/AppSideBar.vue -->
+<script setup>
+import { ref } from "vue";
+import { PlusIcon, XIcon } from "@lucide/vue";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+
+import ModeSwitcher from "./ModeSwitcher.vue";
+import NewWorkspaceDialog from "./NewWorkspaceDialog.vue";
+import SessionListItem from "./SessionListItem.vue";
+import { deleteSession, openSession, store } from "@/store.js";
+
+const props = defineProps({
+  drawerOpen: { type: Boolean, default: false },
+  narrow: { type: Boolean, default: false },
+});
+
+const emit = defineEmits(["navigate", "close-drawer"]);
+
+const wsOpen = ref(false);
+const deleteTarget = ref(null);
+
+function pickSession(id) {
+  void openSession(id);
+  emit("navigate");
+}
+
+function confirmDelete() {
+  if (deleteTarget.value) {
+    void deleteSession(deleteTarget.value.id);
+  }
+  deleteTarget.value = null;
+}
+</script>
+
+<template>
+  <aside
+    class="flex w-64 flex-none flex-col border-r bg-sidebar text-sidebar-foreground max-sm:fixed max-sm:inset-y-0 max-sm:left-0 max-sm:z-40 max-sm:w-72 max-sm:shadow-xl max-sm:transition-transform"
+    :class="props.drawerOpen ? '' : 'max-sm:-translate-x-full'"
+    :inert="props.narrow && !props.drawerOpen"
+    aria-label="会话栏"
+  >
+    <div
+      class="flex flex-none flex-col gap-2.5 border-b border-sidebar-border/60 px-3 pt-3 pb-3"
+    >
+      <div class="flex items-center justify-between">
+        <span
+          class="px-1 text-xs font-semibold tracking-wide text-muted-foreground"
+        >
+          会话
+        </span>
+        <Button
+          size="icon"
+          variant="ghost"
+          class="size-7 sm:hidden"
+          title="收起会话列表"
+          aria-label="收起会话列表"
+          @click="emit('close-drawer')"
+        >
+          <XIcon class="size-4" />
+        </Button>
+      </div>
+
+      <Button
+        variant="outline"
+        size="sm"
+        class="h-8 w-full justify-start gap-2 bg-background/80 text-xs font-medium shadow-none hover:bg-background"
+        title="新建对话（可选工作区）"
+        @click="wsOpen = true"
+      >
+        <PlusIcon class="size-3.5 text-muted-foreground" />
+        <span>新建对话</span>
+      </Button>
+    </div>
+
+    <nav class="min-h-0 flex-1 overflow-y-auto px-2 py-2" aria-label="历史会话">
+      <p
+        v-if="!store.sessions.length"
+        class="px-2 py-10 text-center text-xs text-muted-foreground"
+      >
+        暂无对话记录
+      </p>
+
+      <ul v-else class="m-0 list-none p-0">
+        <SessionListItem
+          v-for="s in store.sessions"
+          :key="s.id"
+          :session="s"
+          :active="s.id === store.currentSessionId"
+          :has-custom-workspace="
+            Boolean(s.workspaceDir && s.workspaceDir !== store.defaultWorkspace)
+          "
+          @select="pickSession"
+          @delete="deleteTarget = $event"
+        />
+      </ul>
+    </nav>
+
+    <ModeSwitcher />
+
+    <NewWorkspaceDialog v-model:open="wsOpen" @created="emit('navigate')" />
+
+    <AlertDialog
+      :open="!!deleteTarget"
+      @update:open="(v) => (!v ? (deleteTarget = null) : null)"
+    >
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            删除会话「{{ deleteTarget?.title || "未命名" }}」？
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            会话及其全部历史消息与执行轨迹将被永久删除，且不可恢复。
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>取消</AlertDialogCancel>
+          <AlertDialogAction
+            class="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            @click="confirmDelete"
+          >
+            删除
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  </aside>
+</template>
