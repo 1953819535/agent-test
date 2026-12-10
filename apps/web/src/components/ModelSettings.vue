@@ -1,12 +1,17 @@
 <script setup>
 /**
- * 模型供应商设置（BYOK）：对齐 ZCode 的"模型设置"——供应商（Base URL / API Key）+ 模型行
- * （上下文窗口 / 最大输出 / 推理等级 / 推理参数映射）。整表编辑、整表保存（PUT /api/models）。
- * 推理参数映射 = 等级 → 请求体附加字段的 JSON（如 {"high":{"reasoning_effort":"high"}}），
- * 各家模型方言不硬编码在前端或引擎里，由映射透传。
+ * 模型供应商设置（BYOK）：固定头部/底部 + 中间滚动表单 + 稳定列表 key + 清晰表单标签。
  */
 import { onMounted, reactive, ref } from "vue";
-import { PlusIcon, Trash2Icon } from "@lucide/vue";
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  EyeIcon,
+  EyeOffIcon,
+  PlusIcon,
+  ServerIcon,
+  Trash2Icon,
+} from "@lucide/vue";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -23,28 +28,34 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 
 import { api } from "../api.js";
-import { loadModels, notify, store } from "../store.js";
+import { loadModels, notify } from "../store.js";
 
 const emit = defineEmits(["close"]);
-const list = reactive([]); // 可编辑副本（编辑形态：levelsText/mapText 为文本）
+const list = reactive([]);
 const error = ref("");
 const saving = ref(false);
+const showKeys = reactive({});
+const collapsed = reactive({});
+
+let uidCounter = 0;
+const nextUid = () => ++uidCounter;
 
 onMounted(async () => {
   try {
     const data = await api.models();
     for (const p of data.providers ?? []) list.push(toEditable(p));
   } catch {
-    // 拉不到就从空白开始编辑
+    // 拉取失败则从空白列表开始
   }
 });
 
-/** 服务端形态 → 编辑形态：等级数组转逗号文本，映射转 JSON 文本 */
 function toEditable(p) {
   return {
     ...JSON.parse(JSON.stringify(p)),
+    _uid: nextUid(),
     models: (p.models ?? []).map((m) => ({
       ...m,
+      _uid: nextUid(),
       levelsText: (m.reasoningLevels ?? []).join(", "),
       mapText: m.reasoningMap ? JSON.stringify(m.reasoningMap, null, 2) : "{}",
     })),
@@ -52,19 +63,36 @@ function toEditable(p) {
 }
 
 function addProvider() {
-  list.push({ id: "", name: "", enabled: true, baseUrl: "", apiKey: "", models: [] });
+  const uid = nextUid();
+  collapsed[uid] = false;
+  list.push({
+    _uid: uid,
+    id: "",
+    name: "",
+    enabled: true,
+    baseUrl: "",
+    apiKey: "",
+    models: [],
+  });
 }
 function removeProvider(i) {
   list.splice(i, 1);
 }
 function addModel(p) {
-  p.models.push({ id: "", enabled: true, contextWindow: "", maxTokens: "", levelsText: "", mapText: "{}" });
+  p.models.push({
+    _uid: nextUid(),
+    id: "",
+    enabled: true,
+    contextWindow: "",
+    maxTokens: "",
+    levelsText: "",
+    mapText: "{}",
+  });
 }
 function removeModel(p, i) {
   p.models.splice(i, 1);
 }
 
-/** 编辑形态 → 服务端形态并整表保存；推理映射解析失败在本地即拦下 */
 async function save() {
   error.value = "";
   let payload;
@@ -77,9 +105,18 @@ async function save() {
       apiKey: p.apiKey,
       models: p.models.map((m) => {
         const reasoningMap = JSON.parse(m.mapText || "{}");
+        if (
+          typeof reasoningMap !== "object" ||
+          reasoningMap === null ||
+          Array.isArray(reasoningMap)
+        ) {
+          throw new Error("推理参数映射必须是 JSON 对象");
+        }
         for (const [k, v] of Object.entries(reasoningMap)) {
           if (typeof v !== "object" || v === null || Array.isArray(v)) {
-            throw new Error(`推理参数映射的 "${k}" 必须是对象（如 {"reasoning_effort":"high"}）`);
+            throw new Error(
+              `推理参数映射的 "${k}" 必须是对象（如 {"reasoning_effort":"high"}）`,
+            );
           }
         }
         return {
@@ -87,22 +124,26 @@ async function save() {
           enabled: m.enabled !== false,
           contextWindow: Number(m.contextWindow) || undefined,
           maxTokens: Number(m.maxTokens) || undefined,
-          reasoningLevels: m.levelsText.split(",").map((s) => s.trim()).filter(Boolean),
+          reasoningLevels: m.levelsText
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean),
           reasoningMap,
         };
       }),
     }));
     if (payload.some((p) => !p.id || !p.baseUrl)) {
-      throw new Error("每个供应商都需要 id 和 Base URL");
+      throw new Error("每个供应商都需要填写 id 和 Base URL");
     }
   } catch (e) {
     error.value = `格式错误：${e.message}`;
     return;
   }
+
   saving.value = true;
   try {
     await api.saveModels(payload);
-    await loadModels(); // 刷新注册表；已失效的当前选择会被自动清掉
+    await loadModels();
     notify("success", "模型配置已保存");
     emit("close");
   } catch (e) {
@@ -115,84 +156,282 @@ async function save() {
 
 <template>
   <Dialog :open="true" @update:open="(v) => (!v ? emit('close') : null)">
-    <DialogContent class="max-h-[88dvh] overflow-y-auto sm:max-w-2xl">
-      <DialogHeader>
+    <DialogContent
+      class="flex max-h-[88dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl"
+    >
+      <!-- 固定头部 -->
+      <DialogHeader class="flex-none border-b px-6 py-4">
         <DialogTitle>模型设置（BYOK）</DialogTitle>
-        <DialogDescription>
-          供应商与模型保存在服务端 data/models.json（gitignore，含 Key 不进仓库）。
-          选择串 = id/model，推理等级以 $等级 附加；映射按等级透传到请求体（如 reasoning_effort / thinking.budget_tokens）。
+        <DialogDescription class="text-xs leading-relaxed">
+          配置保存在服务端
+          <code class="rounded bg-muted px-1 py-0.5 font-mono text-[11px]"
+            >data/models.json</code
+          >。选择串格式为
+          <code class="rounded bg-muted px-1 py-0.5 font-mono text-[11px]"
+            >id/model</code
+          >，推理等级将按映射表透传到请求体。
         </DialogDescription>
       </DialogHeader>
 
-      <div v-for="(p, pi) in list" :key="pi" class="rounded-lg border p-3">
-        <div class="flex flex-wrap items-center gap-2">
-          <Input v-model="p.name" class="w-44" placeholder="供应商名称" />
-          <Input v-model="p.id" class="w-28 font-mono" placeholder="id" />
-          <label class="flex items-center gap-1.5 text-xs">
-            <Switch v-model="p.enabled" /> 启用
-          </label>
-          <div class="flex-1"></div>
-          <Button variant="ghost" size="sm" class="h-7 text-destructive text-xs" title="删除该供应商及其模型" aria-label="删除供应商" @click="removeProvider(pi)">
-            <Trash2Icon /> 删除供应商
-          </Button>
+      <!-- 可滚动表单体 -->
+      <div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-4">
+        <div
+          v-if="!list.length"
+          class="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed py-10 text-center"
+        >
+          <ServerIcon class="size-6 text-muted-foreground/60" />
+          <p class="text-sm font-medium">尚未配置自定义供应商</p>
+          <p class="text-xs text-muted-foreground">
+            点击下方按钮添加 OpenAI 兼容或专属接口供应商
+          </p>
         </div>
-        <Input v-model="p.baseUrl" class="mt-2 font-mono" placeholder="Base URL（如 https://xx.example.com/v4）" aria-label="供应商 Base URL" />
-        <!-- new-password：阻止浏览器把已存密码自动填进 Key 输入框 -->
-        <Input
-          v-model="p.apiKey"
-          class="mt-2 font-mono"
-          type="password"
-          placeholder="API Key"
-          aria-label="API Key"
-          autocomplete="new-password"
-        />
 
-        <div v-for="(m, mi) in p.models" :key="mi" class="mt-2.5 rounded-md bg-muted/40 p-2.5">
-          <div class="flex flex-wrap items-center gap-2">
-            <Input v-model="m.id" class="w-44 font-mono" placeholder="模型 ID" />
-            <div class="flex items-center gap-1">
-              <Label class="text-muted-foreground text-[11px] whitespace-nowrap">上下文</Label>
-              <Input v-model="m.contextWindow" class="w-24" type="number" placeholder="窗口" />
-            </div>
-            <div class="flex items-center gap-1">
-              <Label class="text-muted-foreground text-[11px] whitespace-nowrap">输出</Label>
-              <Input v-model="m.maxTokens" class="w-24" type="number" placeholder="最大" />
-            </div>
-            <label class="flex items-center gap-1.5 text-xs">
-              <!-- reka-ui CheckboxRoot 走 modelValue（v1 的 checked API 已废弃，写 checked 会静默失效） -->
-              <Checkbox v-model="m.enabled" /> 启用
+        <div
+          v-for="(p, pi) in list"
+          :key="p._uid"
+          class="rounded-xl border bg-card transition-colors"
+        >
+          <!-- 供应商标题栏 -->
+          <div
+            class="flex flex-wrap items-center gap-2 border-b bg-muted/25 px-4 py-2.5"
+          >
+            <button
+              type="button"
+              class="flex min-w-0 flex-1 items-center gap-1.5 text-left text-sm font-medium focus-visible:outline-none"
+              @click="collapsed[p._uid] = !collapsed[p._uid]"
+            >
+              <ChevronRightIcon
+                v-if="collapsed[p._uid]"
+                class="size-4 flex-none text-muted-foreground"
+              />
+              <ChevronDownIcon
+                v-else
+                class="size-4 flex-none text-muted-foreground"
+              />
+              <span class="truncate">{{
+                p.name || p.id || "未命名供应商"
+              }}</span>
+              <span
+                v-if="p.id"
+                class="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-normal text-muted-foreground"
+              >
+                {{ p.id }}
+              </span>
+              <span class="text-xs font-normal text-muted-foreground"
+                >({{ p.models.length }} 个模型)</span
+              >
+            </button>
+
+            <label
+              class="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground"
+            >
+              <Switch v-model="p.enabled" />
+              <span>启用</span>
             </label>
-            <div class="flex-1"></div>
-            <Button variant="ghost" size="icon" class="size-6" title="删除模型" @click="removeModel(p, mi)">
-              <Trash2Icon class="text-muted-foreground" />
+
+            <Button
+              variant="ghost"
+              size="icon"
+              class="size-7 text-muted-foreground hover:text-destructive"
+              title="删除该供应商及其模型"
+              aria-label="删除供应商"
+              @click="removeProvider(pi)"
+            >
+              <Trash2Icon class="size-3.5" />
             </Button>
           </div>
-          <Input
-            v-model="m.levelsText"
-            class="mt-2"
-            placeholder="推理等级（从低到高，逗号分隔，如 low, high）"
-          />
-          <Textarea
-            v-model="m.mapText"
-            class="mt-2 font-mono text-xs"
-            rows="3"
-            placeholder='推理参数映射 JSON：{"low":{"reasoning_effort":"low"},"high":{"reasoning_effort":"high"}}'
-          />
+
+          <!-- 供应商表单主体 -->
+          <div v-show="!collapsed[p._uid]" class="space-y-3 p-4">
+            <div class="grid gap-3 sm:grid-cols-2">
+              <div class="space-y-1">
+                <Label class="text-xs text-muted-foreground">供应商名称</Label>
+                <Input
+                  v-model="p.name"
+                  class="h-8 text-xs"
+                  placeholder="如 DeepSeek"
+                />
+              </div>
+              <div class="space-y-1">
+                <Label class="text-xs text-muted-foreground"
+                  >供应商 ID <span class="text-destructive">*</span></Label
+                >
+                <Input
+                  v-model="p.id"
+                  class="h-8 font-mono text-xs"
+                  placeholder="如 deepseek"
+                />
+              </div>
+            </div>
+
+            <div class="space-y-1">
+              <Label class="text-xs text-muted-foreground"
+                >Base URL <span class="text-destructive">*</span></Label
+              >
+              <Input
+                v-model="p.baseUrl"
+                class="h-8 font-mono text-xs"
+                placeholder="https://api.example.com/v1"
+                aria-label="供应商 Base URL"
+              />
+            </div>
+
+            <div class="space-y-1">
+              <Label class="text-xs text-muted-foreground">API Key</Label>
+              <div class="relative">
+                <Input
+                  v-model="p.apiKey"
+                  class="h-8 pr-9 font-mono text-xs"
+                  :type="showKeys[p._uid] ? 'text' : 'password'"
+                  placeholder="sk-..."
+                  aria-label="API Key"
+                  autocomplete="new-password"
+                />
+                <button
+                  type="button"
+                  class="absolute inset-y-0 right-0 flex w-8 items-center justify-center text-muted-foreground hover:text-foreground"
+                  :aria-label="
+                    showKeys[p._uid] ? '隐藏 API Key' : '显示 API Key'
+                  "
+                  @click="showKeys[p._uid] = !showKeys[p._uid]"
+                >
+                  <EyeOffIcon v-if="showKeys[p._uid]" class="size-3.5" />
+                  <EyeIcon v-else class="size-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <!-- 模型子列表 -->
+            <div class="space-y-2.5 pt-1">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-medium text-muted-foreground"
+                  >模型列表</span
+                >
+                <Button
+                  variant="outline"
+                  size="sm"
+                  class="h-7 gap-1 px-2 text-xs"
+                  @click="addModel(p)"
+                >
+                  <PlusIcon class="size-3" />
+                  <span>添加模型</span>
+                </Button>
+              </div>
+
+              <div
+                v-for="(m, mi) in p.models"
+                :key="m._uid"
+                class="space-y-2.5 rounded-lg border bg-muted/25 p-3"
+              >
+                <div class="flex flex-wrap items-end gap-2.5">
+                  <div class="min-w-36 flex-1 space-y-1">
+                    <Label class="text-[11px] text-muted-foreground"
+                      >模型 ID</Label
+                    >
+                    <Input
+                      v-model="m.id"
+                      class="h-8 font-mono text-xs"
+                      placeholder="如 gpt-4o"
+                    />
+                  </div>
+                  <div class="w-24 space-y-1">
+                    <Label class="text-[11px] text-muted-foreground"
+                      >上下文窗口</Label
+                    >
+                    <Input
+                      v-model="m.contextWindow"
+                      class="h-8 text-xs"
+                      type="number"
+                      placeholder="128000"
+                    />
+                  </div>
+                  <div class="w-24 space-y-1">
+                    <Label class="text-[11px] text-muted-foreground"
+                      >最大输出</Label
+                    >
+                    <Input
+                      v-model="m.maxTokens"
+                      class="h-8 text-xs"
+                      type="number"
+                      placeholder="8192"
+                    />
+                  </div>
+                  <div class="flex h-8 items-center gap-2 pb-0.5">
+                    <label
+                      class="flex cursor-pointer items-center gap-1.5 text-xs"
+                    >
+                      <Checkbox v-model="m.enabled" />
+                      <span>启用</span>
+                    </label>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      class="size-7 text-muted-foreground hover:text-destructive"
+                      title="删除模型"
+                      aria-label="删除模型"
+                      @click="removeModel(p, mi)"
+                    >
+                      <Trash2Icon class="size-3.5" />
+                    </Button>
+                  </div>
+                </div>
+
+                <div class="space-y-1">
+                  <Label class="text-[11px] text-muted-foreground"
+                    >推理等级（逗号分隔，从低到高）</Label
+                  >
+                  <Input
+                    v-model="m.levelsText"
+                    class="h-8 text-xs"
+                    placeholder="如 low, medium, high"
+                  />
+                </div>
+
+                <div class="space-y-1">
+                  <Label class="text-[11px] text-muted-foreground"
+                    >推理参数映射（JSON）</Label
+                  >
+                  <Textarea
+                    v-model="m.mapText"
+                    class="min-h-16 font-mono text-[11px] leading-relaxed"
+                    rows="2"
+                    placeholder='{"low":{"reasoning_effort":"low"},"high":{"reasoning_effort":"high"}}'
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
-        <Button variant="outline" size="sm" class="mt-2 h-7 text-xs" @click="addModel(p)">
-          <PlusIcon /> 添加模型
+
+        <Button
+          variant="outline"
+          size="sm"
+          class="h-9 w-full gap-1.5 border-dashed text-xs"
+          @click="addProvider"
+        >
+          <PlusIcon class="size-3.5" />
+          <span>添加供应商</span>
         </Button>
       </div>
 
-      <Button variant="outline" size="sm" class="w-full border-dashed" @click="addProvider">
-        <PlusIcon /> 添加供应商
-      </Button>
-
-      <!-- role=alert：保存失败的报错要立刻被读屏播报 -->
-      <p v-if="error" role="alert" class="text-destructive text-sm">{{ error }}</p>
-      <DialogFooter>
-        <Button variant="outline" @click="emit('close')">取消</Button>
-        <Button :disabled="saving" @click="save">{{ saving ? "保存中…" : "保存" }}</Button>
+      <!-- 固定底部操作栏 -->
+      <DialogFooter
+        class="flex-none flex-col gap-2 border-t bg-muted/20 px-6 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+      >
+        <p
+          v-if="error"
+          role="alert"
+          class="text-xs font-medium text-destructive sm:max-w-[60%]"
+        >
+          {{ error }}
+        </p>
+        <div v-else class="hidden sm:block"></div>
+        <div class="flex justify-end gap-2">
+          <Button variant="outline" @click="emit('close')">取消</Button>
+          <Button :disabled="saving" @click="save">{{
+            saving ? "保存中…" : "保存配置"
+          }}</Button>
+        </div>
       </DialogFooter>
     </DialogContent>
   </Dialog>

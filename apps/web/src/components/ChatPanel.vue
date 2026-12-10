@@ -1,14 +1,26 @@
 <script setup>
 /**
- * 对话主列：欢迎页（建议示例）+ 消息气泡 + 运行中胶囊 + 最终答案 + 底部输入框。
- * 过程详情不在这里撑高对话列——每条用户消息只留一行"运行胶囊"，点开看右侧面板。
+ * 对话主列：空状态引导 + 消息流 + 实时运行胶囊与流式回答 + 自适应多行输入区。
  */
 import { computed, nextTick, ref, watch } from "vue";
-import { ArrowDownIcon, ArrowUpIcon, Loader2Icon, SquareIcon } from "@lucide/vue";
+import {
+  ArrowDownIcon,
+  ArrowUpIcon,
+  Loader2Icon,
+  SparklesIcon,
+  SquareIcon,
+} from "@lucide/vue";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 
-import { copyText, openRunPanel, retryLast, sendMessage, stopRun, store } from "../store.js";
+import {
+  copyText,
+  openRunPanel,
+  retryLast,
+  sendMessage,
+  stopRun,
+  store,
+} from "../store.js";
 import { renderMarkdown } from "../markdown.js";
 import MessageBubble from "./MessageBubble.vue";
 import RunPill from "./RunPill.vue";
@@ -17,7 +29,6 @@ const input = ref("");
 const listEl = ref(null);
 const inputEl = ref(null);
 
-/** 空状态建议：点击填入输入框，展示工具覆盖面（文案从短，欢迎页保持干净） */
 const SUGGESTIONS = [
   "创建 hello.txt",
   "分析今天的运行日志",
@@ -25,27 +36,48 @@ const SUGGESTIONS = [
   "抓取 GitHub API",
 ];
 
-/** 提示文案跟着权限模式走：短句点到为止，模式语义在侧栏分段控件的 tooltip 里 */
 const HINTS = {
-  readonly: "只读模式：写文件 / 执行命令已禁用",
+  readonly: "只读模式 · 写文件与执行命令已禁用",
   confirm: "Enter 发送 · Shift+Enter 换行",
-  auto: "自动模式：危险操作直接执行",
+  auto: "自动模式 · 危险操作将直接执行",
 };
 
-// 生成中的提示只要一句话：解释"发送键变成了停止键"
 const hint = computed(() =>
-  store.pending ? "生成中…（发送键已变为停止键）" : (HINTS[store.mode] ?? HINTS.confirm),
+  store.pending
+    ? "执行中… 点击停止按钮将在本轮边界取消"
+    : (HINTS[store.mode] ?? HINTS.confirm),
 );
 
-// —— 滚动跟随：只有用户本来就在底部附近（80px 容差）才跟着新内容往下走，
-//    上翻看历史时不被流式输出拽回去；发送消息 / 切会话则无条件回底 ——
+function getTextareaEl() {
+  const target = inputEl.value;
+  if (!target) return null;
+  return target instanceof HTMLTextAreaElement ? target : (target.$el ?? null);
+}
+
+function focusInput() {
+  nextTick(() => getTextareaEl()?.focus());
+}
+
+// —— 输入框自适应高度（最高 176px） ——
+function syncTextareaHeight() {
+  nextTick(() => {
+    const el = getTextareaEl();
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 176)}px`;
+  });
+}
+watch(input, syncTextareaHeight);
+
+// —— 智能滚动跟随 ——
 const FOLLOW_THRESHOLD = 80;
 const atBottom = ref(true);
 
 function onScroll() {
   const el = listEl.value;
   if (!el) return;
-  atBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight < FOLLOW_THRESHOLD;
+  atBottom.value =
+    el.scrollHeight - el.scrollTop - el.clientHeight < FOLLOW_THRESHOLD;
 }
 
 function scrollToBottom(smooth = false) {
@@ -57,15 +89,20 @@ function scrollToBottom(smooth = false) {
   });
 }
 
-watch(() => [store.messages.length, store.live?.answer], () => {
-  if (atBottom.value) scrollToBottom();
-});
-// 切会话是"换一页内容"：无条件回底，避免停留在旧会话的滚动位置
-watch(() => store.currentSessionId, () => scrollToBottom());
+watch(
+  () => [store.messages.length, store.live?.answer],
+  () => {
+    if (atBottom.value) scrollToBottom();
+  },
+);
+watch(
+  () => store.currentSessionId,
+  () => scrollToBottom(),
+);
 
 function pick(s) {
   input.value = s;
-  nextTick(() => inputEl.value?.focus());
+  focusInput();
 }
 
 function send() {
@@ -73,11 +110,10 @@ function send() {
   if (!text || store.pending) return;
   input.value = "";
   void sendMessage(text);
-  scrollToBottom(true); // 自己刚发的消息必须可见，不受"是否在底部"判断影响
-  nextTick(() => inputEl.value?.focus());
+  scrollToBottom(true);
+  focusInput();
 }
 
-/** Enter 发送 / Shift+Enter 换行。isComposing：中文输入法选词的那次 Enter 不算发送 */
 function onKeydown(e) {
   if (e.isComposing || e.keyCode === 229) return;
   if (e.key === "Enter" && !e.shiftKey) {
@@ -86,7 +122,6 @@ function onKeydown(e) {
   }
 }
 
-// —— 停止按钮的点击反馈：请求发出后转圈，流真正结束（pending 归假）才复原 ——
 const stopping = ref(false);
 watch(
   () => store.pending,
@@ -100,111 +135,157 @@ async function onStop() {
   await stopRun();
 }
 
-/**
- * 代码块复制按钮的事件委托（点击行为统一挂在这里，markdown 渲染器只负责出按钮）。
- * 等待期间不禁输入框：可以先把下一句话打好，只锁发送。
- */
 async function onCopyClick(e) {
   const btn = e.target.closest(".pre-copy");
   if (!btn) return;
-  const code = btn.closest(".pre-block")?.querySelector("code")?.textContent ?? "";
+  const code =
+    btn.closest(".pre-block")?.querySelector("code")?.textContent ?? "";
   const ok = await copyText(code);
   btn.textContent = ok ? "已复制" : "复制失败";
-  setTimeout(() => (btn.textContent = "复制"), 1200);
+  setTimeout(() => {
+    btn.textContent = "复制";
+  }, 1200);
 }
 </script>
 
 <template>
-  <main ref="listEl" class="relative min-h-0 flex-1 overflow-y-auto" @scroll.passive="onScroll" @click="onCopyClick">
-    <!-- 空状态：居中一句问候 + 建议 pills，不加气泡不加能力说明 -->
-    <div v-if="!store.messages.length && !store.live" class="mx-auto flex h-full max-w-2xl flex-col items-center justify-center gap-4 px-4 pb-20">
-      <p class="text-lg font-medium tracking-wide">有什么可以帮你？</p>
-      <div class="flex flex-wrap justify-center gap-2">
-        <Button
+  <main
+    ref="listEl"
+    class="relative min-h-0 flex-1 overflow-y-auto"
+    @scroll.passive="onScroll"
+    @click="onCopyClick"
+  >
+    <!-- 空状态欢迎页 -->
+    <div
+      v-if="!store.messages.length && !store.live"
+      class="mx-auto flex h-full max-w-2xl flex-col items-center justify-center gap-6 px-4 pb-16"
+    >
+      <div class="flex flex-col items-center gap-2 text-center">
+        <div
+          class="flex size-10 items-center justify-center rounded-xl border bg-muted/40 text-foreground shadow-2xs"
+        >
+          <SparklesIcon class="size-4.5" />
+        </div>
+        <h2 class="text-lg font-medium tracking-tight">有什么可以帮你？</h2>
+        <p class="text-xs text-muted-foreground">
+          输入指令或从下方示例开始任务
+        </p>
+      </div>
+
+      <div class="flex max-w-lg flex-wrap justify-center gap-2">
+        <button
           v-for="s in SUGGESTIONS"
           :key="s"
-          variant="outline"
-          size="sm"
-          class="rounded-full text-xs text-muted-foreground"
+          type="button"
+          class="rounded-full border border-border/80 bg-card px-3.5 py-1.5 text-xs text-muted-foreground transition-colors hover:border-border hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
           @click="pick(s)"
-        >{{ s }}</Button>
+        >
+          {{ s }}
+        </button>
       </div>
     </div>
 
-    <div v-else class="mx-auto flex max-w-3xl flex-col gap-3 px-4 pt-6 pb-4">
-      <MessageBubble v-for="(m, i) in store.messages" :key="i" :msg="m" @retry="retryLast" />
+    <!-- 消息列表：回合之间增加 mt-4 呼吸感 -->
+    <div
+      v-else
+      class="mx-auto flex max-w-3xl flex-col gap-3 px-4 pt-6 pb-8 sm:px-6"
+    >
+      <MessageBubble
+        v-for="(m, i) in store.messages"
+        :key="i"
+        :msg="m"
+        :class="i > 0 && m.role === 'user' ? 'mt-4' : ''"
+        @retry="retryLast"
+      />
 
-      <!-- 执行中：对话里只显示一行"运行胶囊"，详情在右侧面板 -->
+      <!-- 实时运行过程胶囊 -->
       <RunPill
         v-if="store.live"
         :trace="store.live.tree"
+        :active="store.panelOpen && store.panelTrace === store.live.tree"
         live
         class="self-start"
         @open="openRunPanel(store.live.tree)"
       />
 
-      <!-- 执行中的最终答案（到达后才出现；过程不在这里） -->
-      <div v-if="store.live?.answer" class="w-fit max-w-[92%] rounded-2xl rounded-bl-md border bg-muted/40 px-4 py-3">
-        <div class="prose prose-sm dark:prose-invert max-w-none" v-html="renderMarkdown(store.live.answer)"></div>
-      </div>
+      <!-- 流式最终回答：与历史助手消息保持一致的去框化排版 -->
+      <div
+        v-if="store.live?.answer"
+        class="prose prose-sm dark:prose-invert w-full max-w-none leading-relaxed"
+        v-html="renderMarkdown(store.live.answer)"
+      ></div>
     </div>
 
-    <!-- 用户上翻后新内容仍在追加：给一个"回到底部"的快捷入口（sticky 不占布局） -->
-    <div v-if="!atBottom" class="pointer-events-none sticky bottom-3 z-10 flex justify-center">
+    <!-- 回到底部悬浮按钮 -->
+    <div
+      v-if="!atBottom"
+      class="pointer-events-none sticky bottom-4 z-10 flex justify-center"
+    >
       <Button
         variant="outline"
         size="icon-sm"
-        class="pointer-events-auto rounded-full shadow-md"
+        class="pointer-events-auto rounded-full border-border/80 bg-background/90 shadow-md backdrop-blur-md hover:bg-accent"
         aria-label="回到底部"
         title="回到底部"
         @click="scrollToBottom(true)"
       >
-        <ArrowDownIcon />
+        <ArrowDownIcon class="size-4" />
       </Button>
     </div>
   </main>
 
-  <footer class="flex-none border-t bg-background px-3 py-3 sm:px-4">
+  <!-- 底部输入区 -->
+  <footer class="flex-none bg-background px-3 pt-1 pb-3 sm:px-6 sm:pb-4">
     <div class="mx-auto max-w-3xl">
-      <div class="flex items-end gap-2 rounded-xl border bg-muted/30 p-2 focus-within:ring-3 focus-within:ring-ring/40">
+      <div
+        class="flex items-end gap-2 rounded-2xl border border-border/80 bg-card p-2 shadow-xs transition-shadow focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20"
+      >
         <Textarea
           ref="inputEl"
           v-model="input"
           rows="1"
-          class="max-h-40 min-h-9 resize-none border-0 bg-transparent py-1.5 shadow-none focus-visible:ring-0 md:text-sm"
-          placeholder="输入问题，Enter 发送，Shift+Enter 换行…"
+          class="max-h-44 min-h-9 resize-none border-0 bg-transparent px-2 py-1.5 text-sm shadow-none focus-visible:ring-0"
+          placeholder="描述你的任务或问题…"
           aria-label="消息输入框"
           autocomplete="off"
           @keydown="onKeydown"
         />
-        <!-- 执行中：发送键换成停止键（断开 SSE，服务端在轮边界协作式取消） -->
+
         <Button
           v-if="store.pending"
           id="send"
           type="button"
           size="icon"
           variant="destructive"
+          class="size-8 flex-none rounded-xl"
           aria-label="停止"
           :title="stopping ? '停止请求已发出，本轮结束后生效…' : '停止执行'"
           @click="onStop"
         >
-          <Loader2Icon v-if="stopping" class="spin" />
-          <SquareIcon v-else />
+          <Loader2Icon v-if="stopping" class="size-4 animate-spin" />
+          <SquareIcon v-else class="size-3.5 fill-current" />
         </Button>
+
         <Button
           v-else
           id="send"
           type="button"
           size="icon"
+          class="size-8 flex-none rounded-xl transition-opacity"
           aria-label="发送"
           title="发送"
           :disabled="!input.trim() || store.pending"
           @click="send"
         >
-          <ArrowUpIcon />
+          <ArrowUpIcon class="size-4" />
         </Button>
       </div>
-      <p class="mt-1.5 text-center text-[11px] text-muted-foreground" aria-live="polite">{{ hint }}</p>
+      <p
+        class="mt-1.5 text-center text-[11px] text-muted-foreground/85"
+        aria-live="polite"
+      >
+        {{ hint }}
+      </p>
     </div>
   </footer>
 </template>

@@ -5,6 +5,7 @@
   "description": "最小 Agent 学习项目：pnpm workspace（core 引擎 + server/web 两个应用）",
   "scripts": {
     "dev": "pnpm --filter @agent/server dev",
+    "start": "pnpm -r --parallel --filter @agent/server --filter @agent/web run start",
     "serve": "pnpm --filter @agent/server serve",
     "web": "pnpm --filter @agent/web dev",
     "web:build": "pnpm --filter @agent/web build",

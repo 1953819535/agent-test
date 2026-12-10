@@ -6,6 +6,7 @@
   "description": "前端：Vue 3 + Tailwind CSS + shadcn-vue（默认样式）。同一套 /api 与 SSE 事件流",
   "scripts": {
     "dev": "vite",
+    "start": "vite",
     "build": "vite build",
     "preview": "vite preview"
   },
