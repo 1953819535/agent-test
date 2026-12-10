@@ -10,6 +10,8 @@ import path from "node:path";
 process.env.AGENT_LOG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "agent-demo-logs-"));
 
 const PORT = 8932;
+// LLM 响应延时（ms）：调大可放慢节奏，方便人工/自动化观察运行中的界面状态
+const LLM_DELAY = Number(process.env.LLM_DELAY_MS) || 250;
 const counts = { root: 0, a: 0, b: 0 };
 let seq = 0;
 
@@ -120,7 +122,7 @@ const server = http.createServer((req, res) => {
     setTimeout(() => {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(out));
-    }, 250);
+    }, LLM_DELAY);
   });
 });
 

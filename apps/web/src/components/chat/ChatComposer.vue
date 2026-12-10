@@ -5,7 +5,8 @@ import { ArrowUpIcon, Loader2Icon, SquareIcon } from "@lucide/vue";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useImeTextarea } from "@/composables/useImeTextarea.js";
-import { store } from "@/store.js";
+import { sessionRunning, store } from "@/store.js";
+import { activeToolRow, argSummary } from "@/trace-format.js";
 
 const model = defineModel({ type: String, default: "" });
 
@@ -20,22 +21,29 @@ const HINTS = {
 const textareaRef = ref(null);
 const stopping = ref(false);
 
-const hint = computed(() =>
-  store.pending
-    ? "执行中… 点击停止按钮将在本轮边界取消"
-    : (HINTS[store.mode] ?? HINTS.confirm),
-);
+// 当前查看会话是否有运行在途（其他会话在跑不影响本输入框）
+const busy = computed(() => sessionRunning(store.currentSessionId));
 
-watch(
-  () => store.pending,
-  (pending) => {
-    if (!pending) stopping.value = false;
-  },
-);
+// Live Ticker：当前正在执行的工具（无 pending 工具 = 思考中/等批准/轮间隙，回退运行状态）
+const active = computed(() => activeToolRow(store.live?.tree));
+
+const hint = computed(() => {
+  if (!busy.value) return HINTS[store.mode] ?? HINTS.confirm;
+  const tool = active.value;
+  if (tool) {
+    const arg = argSummary(tool.tool, tool.argsText);
+    return `正在 ${tool.tool}${arg ? `：${arg}` : ""}`;
+  }
+  return store.live?.status || "执行中…";
+});
+
+watch(busy, (running) => {
+  if (!running) stopping.value = false;
+});
 
 function submit() {
   const text = model.value.trim();
-  if (!text || store.pending) return;
+  if (!text || busy.value) return;
   model.value = "";
   emit("send", text);
   focus();
@@ -78,7 +86,7 @@ defineExpose({ focus });
         />
 
         <Button
-          v-if="store.pending"
+          v-if="busy"
           type="button"
           size="icon"
           variant="destructive"
@@ -99,7 +107,7 @@ defineExpose({ focus });
           class="size-8 flex-none rounded-xl transition-opacity"
           aria-label="发送消息"
           title="发送"
-          :disabled="!model.trim() || store.pending"
+          :disabled="!model.trim()"
           @click="submit"
         >
           <ArrowUpIcon class="size-4" />
@@ -107,10 +115,11 @@ defineExpose({ focus });
       </div>
 
       <p
-        class="mt-1.5 text-center text-[11px] text-muted-foreground/85"
+        class="mt-1.5 flex items-center justify-center gap-1.5 text-center text-[11px] text-muted-foreground/85"
         aria-live="polite"
       >
-        {{ hint }}
+        <Loader2Icon v-if="busy" class="size-3 flex-none animate-spin" />
+        <span class="min-w-0 truncate font-mono">{{ hint }}</span>
       </p>
     </div>
   </footer>

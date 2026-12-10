@@ -12,18 +12,12 @@ import ModelSettings from "@/components/settings/ModelSettings.vue";
 import { useAppBootstrap } from "@/composables/useAppBootstrap.js";
 import { useBreakpoints } from "@/composables/useBreakpoints.js";
 import { useTheme } from "@/composables/useTheme.js";
-import { closeRunPanel, store, toggleRunPanel } from "@/store.js";
+import { closeRunPanel, store, submitApproval, submittingApprovalIds, toggleRunPanel } from "@/store.js";
 
 const { isNarrow, isMobile } = useBreakpoints();
 const { themeDark } = useTheme();
-const {
-  submittingApprovalIds,
-  hasPendingConfirm,
-  panelIsLive,
-  hasAnyTrace,
-  initApp,
-  handleApprove,
-} = useAppBootstrap();
+const { hasPendingConfirm, panelIsLive, hasAnyTrace, initApp } =
+  useAppBootstrap();
 
 const mobileNavOpen = ref(false);
 
@@ -105,7 +99,7 @@ onUnmounted(() => {
           :status="panelIsLive ? store.live.status : ''"
           :error="panelIsLive ? store.live.error : ''"
           :submitting-ids="submittingApprovalIds"
-          @approve="handleApprove"
+          @approve="submitApproval"
           @close="closeRunPanel"
         />
       </aside>

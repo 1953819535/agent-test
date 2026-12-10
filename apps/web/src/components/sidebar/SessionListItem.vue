@@ -1,12 +1,14 @@
 <!-- src/components/sidebar/SessionListItem.vue -->
 <script setup>
-import { FolderIcon, Trash2Icon } from "@lucide/vue";
+import { FolderIcon, Loader2Icon, Trash2Icon } from "@lucide/vue";
 import { Button } from "@/components/ui/button";
 
 const props = defineProps({
   session: { type: Object, required: true },
   active: { type: Boolean, default: false },
   hasCustomWorkspace: { type: Boolean, default: false },
+  running: { type: Boolean, default: false },
+  pendingConfirm: { type: Number, default: 0 },
 });
 
 const emit = defineEmits(["select", "delete"]);
@@ -29,7 +31,18 @@ const emit = defineEmits(["select", "delete"]);
       :title="props.session.title"
       @click="emit('select', props.session.id)"
     >
+      <Loader2Icon
+        v-if="props.running"
+        class="size-3.5 flex-none animate-spin text-muted-foreground"
+        aria-label="运行中"
+      />
       <span class="min-w-0 flex-1 truncate">{{ props.session.title }}</span>
+      <span
+        v-if="props.pendingConfirm > 0"
+        class="flex-none rounded-full bg-warning/15 px-1.5 py-0.5 text-[10px] font-medium text-warning"
+      >
+        {{ props.pendingConfirm }} 待批
+      </span>
       <span
         v-if="props.hasCustomWorkspace"
         class="flex size-5 flex-none items-center justify-center text-muted-foreground/70"

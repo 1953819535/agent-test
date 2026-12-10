@@ -84,6 +84,30 @@ export function cut(text, n) {
   return t.length > n ? `${t.slice(0, n)}\n…(已截断，共 ${t.length} 字符)` : t;
 }
 
+/** 深度优先收集所有待批准的行（含子 agent 嵌套），按发生顺序返回——ApprovalDock 的队列 */
+export function collectConfirmRows(rows, out = []) {
+  for (const r of rows ?? []) {
+    if (r.state === "confirm") out.push(r);
+    if (r.children?.length) collectConfirmRows(r.children, out);
+  }
+  return out;
+}
+
+/** 当前正在执行的工具行：最后一个 state=pending 的工具调用（spawn 嵌套取最深，执行串行）。
+ *  返回 null = 模型思考中 / 等待批准 / 轮间隙，调用方回退显示运行状态文本 */
+export function activeToolRow(tree) {
+  let found = null;
+  const walk = (rows) => {
+    for (const r of rows ?? []) {
+      if (r.kind !== "tool") continue;
+      if (r.state === "pending") found = r;
+      if (r.children?.length) walk(r.children);
+    }
+  };
+  walk(tree?.rows ?? []);
+  return found;
+}
+
 /** 参数 JSON 的人类可读形式（展开详情里用） */
 export function prettyArgs(argsText, max = 1200) {
   const a = parseArgs(argsText);

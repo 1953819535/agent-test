@@ -19,20 +19,33 @@ export function notify(type, title, description) {
 export const store = reactive({
   sessions: [], // { id, title, updatedAt, messageCount, workspaceDir }
   currentSessionId: localStorage.getItem(SESSION_KEY) || null,
-  messages: [], // 展示消息 { role: "user"|"assistant", content, error? }
+  messages: [], // 当前查看会话的展示消息 { role: "user"|"assistant", content, error? }
   mode: "confirm",
   model: "", // 零配置默认模型名（来自 /api/meta；BYOK 选择后由 modelSpec 驱动展示）
   // —— 模型供应商注册表（BYOK）——
   providers: [], // 设置弹窗的数据源；{ id, name, enabled, baseUrl, apiKey, models[] }
   modelSpec: localStorage.getItem(MODEL_KEY) || "", // 当前选择；空 = .env 默认
   settingsOpen: false, // 模型设置弹窗
-  pending: false, // 有请求在飞：禁用发送与会话切换
-  live: null, // 执行中的轨迹：{ status, error?, answer, tree: { rows, index, summary, live } }
+  // —— 多任务并行：每个会话的运行状态按会话分键 ——
+  // runs[sid] = { status, error?, answer, tree: { rows, index, summary, live } }；
+  // 新会话在途（服务端 session 事件未到）时临时挂 "" 键，事件到达后挪正
+  runs: {},
+  // 当前查看会话的运行（只读兼容层）：右侧面板 / RunPill / ApprovalDock 继续读 store.live，
+  // 语义 = "正在看的会话的运行"；后台会话的运行各自待在 runs 里，切换时互不影响
+  get live() {
+    const sid = this.currentSessionId;
+    return (sid != null ? this.runs[sid] : this.runs[""]) ?? null;
+  },
   panelOpen: false, // 右侧执行过程面板是否展开
-  panelTrace: null, // 面板正在展示的轨迹树（live 或历史消息的 trace）
+  panelTrace: null, // 面板正在展示的轨迹树（当前查看会话的 live 或历史消息的 trace）
   roots: [], // 工作区白名单（新建会话弹窗的提示）
   defaultWorkspace: "", // 不指定工作区时服务端使用的默认目录
 });
+
+/** 某会话是否有运行在途（null/undefined 视作"新会话在途"的临时键） */
+export function sessionRunning(sid) {
+  return Boolean(store.runs[sid ?? ""]);
+}
 
 export function setSession(id) {
   store.currentSessionId = id;
@@ -48,9 +61,9 @@ export async function loadSessions() {
   }
 }
 
-/** 打开某会话并拉取展示消息；返回是否成功 */
+/** 打开某会话并拉取展示消息；返回是否成功。
+ *  多任务并行下随时可切：其他会话在跑不影响本视图，也不打断它们的观看连接 */
 export async function openSession(id) {
-  if (store.pending) return false;
   const res = await api.messages(id).catch(() => null);
   if (!res || !res.ok) return false;
   const data = await res.json();
@@ -62,22 +75,21 @@ export async function openSession(id) {
   // 切会话时收起执行面板；历史轨迹由消息旁的"运行胶囊"按需打开
   store.panelOpen = false;
   store.panelTrace = null;
-  // 会话有运行在途（刷新后回到本页 / 切到在途会话）：自动 attach 恢复观看
-  if (data.busy) await attachSession(id);
+  // 会话有运行在途（刷新后回到本页 / 切到在途会话）：自动 attach 恢复观看。
+  // 已在观看（runs 里有）则跳过——重复 attach 会开出第二条连接、互相覆盖
+  if (data.busy && !store.runs[id]) await attachSession(id);
   return true;
 }
 export function newSession() {
-  if (store.pending) return;
   setSession(null);
   store.messages = [];
   store.panelOpen = false;
   store.panelTrace = null;
 }
 
-/** 在指定工作区创建会话（服务端白名单校验，失败抛错）；成功后切换过去 */
+/** 在指定工作区创建会话（服务端白名单校验，失败抛错）；成功后切换过去。
+ *  运行收尾不再回拉 currentSessionId，其他会话在跑也可以随时新建 */
 export async function createSessionAt(workspaceDir) {
-  // 有请求在飞时禁止切会话：流结束后 sendMessage 会把 currentSessionId 拉回旧会话，界面错乱
-  if (store.pending) throw new Error("有请求正在执行，请稍候再新建会话");
   const data = await api.createSession(workspaceDir);
   setSession(data.id);
   store.messages = [];
@@ -98,10 +110,9 @@ export async function loadRoots() {
 }
 
 export async function deleteSession(id) {
-  if (store.pending) return; // 进行中的会话不能删：响应回来会把消息塞进错误的会话
   const res = await api.deleteSession(id).catch(() => null);
   if (!res?.ok) {
-    // 删除被拒（另一端在执行 409 / 网络异常）：会话还在服务端，视图不能清
+    // 删除被拒（会话执行中 409 / 网络异常）：会话还在服务端，视图不能清
     const reason = res ? await res.json().catch(() => ({})) : {};
     notify("error", "删除会话失败", reason.error || "服务端拒绝或网络异常，可稍后重试");
     return;
@@ -140,7 +151,7 @@ export function toggleRunPanel() {
 
 /** 重发最后一条用户消息（错误气泡上的重试按钮） */
 export function retryLast() {
-  if (store.pending) return;
+  if (sessionRunning(store.currentSessionId)) return;
   const lastUser = [...store.messages].reverse().find((m) => m.role === "user");
   if (lastUser) void sendMessage(lastUser.content);
 }
@@ -214,8 +225,18 @@ export async function changeMode(mode) {
   store.mode = (await api.setMode(mode).catch(() => null))?.mode ?? store.mode;
 }
 
+/** callId → 所在轨迹行：在所有在途运行里找（callId 全局唯一由服务端保证，
+ *  后台会话的待批准项也能应答） */
+function findRowInRuns(callId) {
+  for (const run of Object.values(store.runs)) {
+    const row = run.tree?.index?.[callId];
+    if (row) return row;
+  }
+  return null;
+}
+
 export async function approve(callId, ok, always) {
-  const row = store.live?.tree.index[callId];
+  const row = findRowInRuns(callId);
   if (!row || row.state !== "confirm") return null;
   // 点击立即反馈：批准 → 转回"执行中"，拒绝 → 标记拒绝，等 tool_result 覆盖最终状态
   row.state = ok ? "pending" : "rejected";
@@ -235,15 +256,35 @@ export async function approve(callId, ok, always) {
   }
 }
 
-/** 手动停止当前执行：调服务端 stop API（轮边界协作取消），断开连接不取消 */
-export async function stopRun() {
-  if (!store.pending || !activeRun) return;
-  if (store.live) store.live.status = "停止中…（本轮完成后生效）";
+// —— 审批提交（store 级单例）：ApprovalDock 与右侧面板共用，两处同时点也只发一次请求 ——
+
+export const submittingApprovalIds = reactive(new Set());
+
+export async function submitApproval(id, ok, always) {
+  if (submittingApprovalIds.has(id)) return;
+  submittingApprovalIds.add(id);
   try {
-    await api.stopSession(activeSessionId ?? store.currentSessionId);
+    await approve(id, ok, always);
+    // 提交失败会回滚成 confirm（成功时状态已被乐观更新/tool_result 改写）：提示重试
+    if (findRowInRuns(id)?.state === "confirm") {
+      notify("warn", "批准请求失败", "已恢复待批准状态，请重试");
+    }
+  } finally {
+    submittingApprovalIds.delete(id);
+  }
+}
+
+/** 手动停止当前查看会话的执行：调服务端 stop API（轮边界协作取消），断开连接不取消 */
+export async function stopRun() {
+  const sid = store.currentSessionId;
+  const run = sid != null ? store.runs[sid] : null;
+  if (!run) return;
+  run.status = "停止中…（本轮完成后生效）";
+  try {
+    await api.stopSession(sid);
     // 服务端会在轮边界取消并以 answer 事件下发"（任务已取消）"，流正常收尾
   } catch {
-    activeRun.abort(); // stop API 失败（网络/会话失效）时兜底断开
+    runControllers.get(sid)?.abort(); // stop API 失败（网络/会话失效）时兜底断开
     notify("warn", "停止请求失败", "已改为直接断开连接兜底");
   }
 }
@@ -356,11 +397,8 @@ function applyTraceEvent(tree, ev) {
       if (row) {
         row.state = "confirm";
         row.argsText = ev.text || row.argsText;
-        // 批准框在右侧面板里：强制切到 live 树并打开面板，别让用户错过审批
-        if (store.live && tree === store.live.tree) {
-          store.panelTrace = tree;
-          store.panelOpen = true;
-        }
+        // 审批交互统一由输入框上方的 ApprovalDock 呈现（streamRun 负责后台会话的提醒）；
+        // 右侧面板里的确认卡仅作详情视图，不再强制抢焦点
       }
       break;
     }
@@ -379,55 +417,55 @@ function rowsFromTrace(events) {
 
 /**
  * 一条 SSE 流的完整消费过程：发起（message）或观看（attach）共用。
- * 事件写入 tree（响应式，驱动实时面板），结束后把最终答复转成正式消息。
+ * 事件写入该会话的 run（store.runs[sid]，响应式）；收尾时仅当用户仍停留在该会话
+ * 才把最终答复写进消息视图——已切走的会话照常在后台收尾，只刷新侧栏列表。
  *
+ * 多任务并行：切换会话不断开观看连接，各 run 在后台继续累积事件；
  * 刷新不中断的关键：运行归属服务端。发起连接断开不影响运行；
  * 刷新后 openSession 检测到 busy → attachSession 重连，服务端回放已产生的事件再续流。
  */
-let activeRun = null; // 当前观看流的 AbortController（兜底断开用，放模块级避免 reactive 代理）
-let activeSessionId = null;
+const runControllers = new Map(); // sid → AbortController（非响应式，放模块级避免 reactive 代理）
 
 async function streamRun({ sessionId, message }) {
-  store.pending = true;
   const rawTree = newTree(true);
-  let attachTarget = null;
+  // 新会话（sessionId 为 null）先挂 "" 临时键，服务端 session 事件到达后挪到正式 id
+  let sid = sessionId ?? "";
+  store.runs[sid] = { status: "进行中…", error: "", answer: "", tree: rawTree };
   if (message) {
-    // 过程轨迹直接挂在用户消息上：执行中 store.live.tree 引用同一个树实时渲染，
-    // 结束后 store.live 置空，轨迹自然留在消息里供回看
-    const userMsg = { role: "user", content: message, trace: rawTree };
-    store.messages.push(userMsg);
+    // 过程轨迹直接挂在用户消息上：运行中 RunPill/面板引用同一个树实时渲染，
+    // 结束后轨迹自然留在消息里供回看
+    store.messages.push({ role: "user", content: message, trace: rawTree });
   } else {
     // attach：树挂到在途的那条用户消息上（服务端 history 里它已存在），替换打开页面时的快照
-    attachTarget = [...store.messages].reverse().find((m) => m.role === "user") ?? null;
+    const attachTarget = [...store.messages].reverse().find((m) => m.role === "user") ?? null;
     if (attachTarget) attachTarget.trace = rawTree;
   }
-  store.live = { status: "进行中…", error: "", answer: "", tree: rawTree };
-  // 关键：后续事件必须经 store.live.tree 这个响应式代理写入——直接改原始对象不会触发界面更新
-  // （Vue 3 的 reactive 靠 Proxy 拦截；绕过代理的写入对组件不可见）
-  const tree = store.live.tree;
   // 执行过程放右侧面板：宽屏开跑即自动展开；窄屏（覆盖抽屉）不自动遮住对话
-  if (!isNarrowScreen()) openRunPanel(tree);
+  if (!isNarrowScreen()) openRunPanel(rawTree);
   const controller = new AbortController();
-  activeRun = controller;
-  activeSessionId = sessionId;
+  runControllers.set(sid, controller);
+  // 关键：后续事件必须经响应式代理写入——从 store.runs[sid] 读出的才是代理，
+  // 直接改原始对象不会触发界面更新（Vue 3 的 reactive 靠 Proxy 拦截）
+  const tree = store.runs[sid].tree;
   let answer = "";
 
   try {
     const res = await api.chatStream(
-      message ? { message, sessionId, model: store.modelSpec || undefined } : { sessionId },
+      message
+        ? { message, sessionId: sessionId ?? undefined, model: store.modelSpec || undefined }
+        : { sessionId },
       controller.signal,
     );
 
     if (!res.ok || !res.body) {
       const data = await res.json().catch(() => ({}));
       if (res.status === 404 && sessionId) {
-        setSession(null); // 服务端重启或会话被删：自动转新会话，提示重发
+        // 服务端重启或会话被删：正在看才转新会话，否则只让本次观看失败
+        if (store.currentSessionId === sessionId) setSession(null);
         throw new Error("会话已失效（服务重启或已删除），请重新发送或新建会话");
       }
       throw new Error(data.error || `HTTP ${res.status}`);
     }
-
-    let sid = sessionId;
 
     for await (const ev of sseEvents(res)) {
       switch (ev.type) {
@@ -439,72 +477,98 @@ async function streamRun({ sessionId, message }) {
         case "confirm_request":
         case "summary":
           applyTraceEvent(tree, ev);
+          if (ev.type === "confirm_request" && sid !== store.currentSessionId) {
+            // 后台会话来批准请求：提醒用户切过去处理；当前会话由 ApprovalDock 直接呈现
+            const s = store.sessions.find((x) => x.id === sid);
+            notify("warn", `「${s?.title || "会话"}」等待批准`, "切换到该会话处理");
+          }
           break;
         case "session":
-          // 服务端在建/定位会话后立即下发 id：即便本轮被中断（done 不会到达），
-          // 下一条消息也能续上同一个会话（此前中断后"继续"会开新会话、上下文丢失）
-          if (ev.sessionId) {
+          // 服务端在建/定位会话后立即下发 id：把临时键下的 run 挪正并持久化。
+          // 只在发起时仍在该会话上下文（新会话 = null）才切视图，用户已切走则不打扰
+          if (ev.sessionId && ev.sessionId !== sid) {
+            store.runs[ev.sessionId] = store.runs[sid];
+            delete store.runs[sid];
+            runControllers.delete(sid);
             sid = ev.sessionId;
-            setSession(ev.sessionId);
+            runControllers.set(sid, controller);
+            if (store.currentSessionId === sessionId) setSession(ev.sessionId);
+            // 隐式创建的会话立刻进侧栏：多任务下运行中就能切走再切回
+            void loadSessions();
           }
           break;
         case "answer":
           answer = ev.text || "";
-          store.live.answer = answer;
+          store.runs[sid].answer = answer;
           break;
         case "error":
-          store.live.status = "失败";
-          store.live.error = ev.message || "未知错误";
+          store.runs[sid].status = "失败";
+          store.runs[sid].error = ev.message || "未知错误";
           break;
         case "done":
-          if (ev.sessionId) sid = ev.sessionId;
+          // 兜底：session 事件理论上先于一切到达；若临时键还没挪正，这里补挂（不切视图）
+          if (ev.sessionId && sid === "" && store.runs[""] && !store.runs[ev.sessionId]) {
+            store.runs[ev.sessionId] = store.runs[""];
+            delete store.runs[""];
+            runControllers.delete("");
+            runControllers.set(ev.sessionId, controller);
+            sid = ev.sessionId;
+          }
           break;
       }
     }
 
-    // 流结束：轨迹转正为一条助手消息
-    if (store.live.error) {
-      store.messages.push({
-        role: "assistant",
-        content: `出错了：${store.live.error}`,
-        error: true,
-      });
+    // 流结束收尾：只有用户仍停留在该会话才写消息视图（切走场景答案已在服务端 history）
+    const viewing = store.currentSessionId === sid;
+    const run = store.runs[sid];
+    if (run?.error) {
+      if (viewing)
+        store.messages.push({ role: "assistant", content: `出错了：${run.error}`, error: true });
     } else if (answer) {
-      store.messages.push({ role: "assistant", content: answer });
-    } else if (message == null && sid) {
+      if (viewing) store.messages.push({ role: "assistant", content: answer });
+    } else if (message == null && sessionId) {
       // attach 落在运行收尾窗口：服务端 runEvents 已清空、busy 已 false，
-      // 本连接只收到一条 done——答案其实已入库，重拉消息而不是伪造"连接提前结束"
-      const res = await api.messages(sid).catch(() => null);
-      if (res?.ok) {
-        const data = await res.json();
-        store.messages = data.messages.map((m) =>
-          m.role === "user" && Array.isArray(m.trace) ? { ...m, trace: rowsFromTrace(m.trace) } : m,
-        );
-        // 仍在运行（服务端视角）：提示用户可重进会话继续观看，不假装出错
-        if (data.busy) notify("warn", "连接中断", "运行仍在进行，重新进入会话可继续观看");
-      } else {
-        store.messages.push({
-          role: "assistant",
-          content: "连接提前结束，未收到最终回答",
-          error: true,
-        });
+      // 本连接只收到一条 done——答案其实已入库，正在看就重拉而不是伪造"连接提前结束"
+      if (viewing) {
+        const replay = await api.messages(sid).catch(() => null);
+        if (replay?.ok) {
+          const data = await replay.json();
+          store.messages = data.messages.map((m) =>
+            m.role === "user" && Array.isArray(m.trace) ? { ...m, trace: rowsFromTrace(m.trace) } : m,
+          );
+          // 仍在运行（服务端视角）：提示用户可重进会话继续观看，不假装出错
+          if (data.busy) notify("warn", "连接中断", "运行仍在进行，重新进入会话可继续观看");
+        } else {
+          store.messages.push({
+            role: "assistant",
+            content: "连接提前结束，未收到最终回答",
+            error: true,
+          });
+        }
       }
-    } else {
+    } else if (viewing) {
       store.messages.push({
         role: "assistant",
         content: "连接提前结束，未收到最终回答",
         error: true,
       });
     }
-    tree.live = false; // 运行结束：调用方按"历史轨迹"渲染胶囊（实时/回看形态一致）
-    store.live = null;
-    setSession(sid);
+
+    // 轨迹转正：挂回该会话最后一条用户消息。切走又切回时消息被重拉、trace 已丢，
+    // 这里补挂本地树；完整历史下次 openSession 也会从服务端带回
+    if (viewing) {
+      const lastUser = [...store.messages].reverse().find((m) => m.role === "user");
+      if (lastUser) lastUser.trace = rawTree;
+    }
+    tree.live = false; // 运行结束：胶囊按"历史轨迹"渲染（实时/回看形态一致）
+    delete store.runs[sid];
     void loadSessions();
   } catch (e) {
+    const viewing = store.currentSessionId === sid;
     if (e?.name === "AbortError") {
-      // 本地主动断开（停止 API 失败的兜底路径）：本地补一条说明（文案与服务端一致）
-      store.messages.push({ role: "assistant", content: "（任务已取消）" });
-    } else {
+      // 本地主动断开（停止 API 失败的兜底路径）：正在看才补说明（文案与服务端一致）
+      if (viewing) store.messages.push({ role: "assistant", content: "（任务已取消）" });
+    } else if (viewing) {
       store.messages.push({
         role: "assistant",
         content: `出错了：${String(e.message || e)}`,
@@ -512,22 +576,22 @@ async function streamRun({ sessionId, message }) {
       });
     }
     tree.live = false;
-    store.live = null;
+    delete store.runs[sid];
+    void loadSessions();
   } finally {
-    store.pending = false;
-    activeRun = null;
-    activeSessionId = null;
+    runControllers.delete(sid);
   }
 }
 
-/** 发送一条消息：服务端发起运行，本连接作为第一个观看者 */
+/** 发送一条消息：服务端发起运行，本连接作为第一个观看者。同一会话同时只跑一个 */
 export function sendMessage(text) {
-  if (store.pending || !text) return;
+  if (!text || sessionRunning(store.currentSessionId)) return;
   return streamRun({ sessionId: store.currentSessionId, message: text });
 }
 
-/** 恢复观看一个正在运行的会话（刷新后 / 切回在途会话）：服务端回放已产生的事件后续流 */
+/** 恢复观看一个正在运行的会话（刷新后 / 切回在途会话）：服务端回放已产生的事件后续流。
+ *  已在观看（后台保活的连接还在）则跳过，避免第二条连接重复回放 */
 export function attachSession(sessionId) {
-  if (store.pending || !sessionId) return;
+  if (!sessionId || sessionRunning(sessionId)) return;
   return streamRun({ sessionId, message: null });
 }

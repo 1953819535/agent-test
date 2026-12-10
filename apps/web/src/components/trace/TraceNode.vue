@@ -17,7 +17,7 @@ import {
 
 import CopyButton from "@/components/common/CopyButton.vue";
 import MarkdownRenderer from "@/components/common/MarkdownRenderer.vue";
-import TraceConfirmCard from "./TraceConfirmCard.vue";
+import TraceConfirmCard from "../chat/TraceConfirmCard.vue";
 import {
   hasPendingConfirmInRow,
   useTraceUi,

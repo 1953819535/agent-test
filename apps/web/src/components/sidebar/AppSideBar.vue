@@ -49,6 +49,11 @@ function confirmDelete() {
   deleteId.value = null;
   deleteTarget.value = null;
 }
+
+// 多任务并行徽标：哪些会话在跑（spinner）、哪些有待批准（warning 小片）
+const confirmCountOf = (run) =>
+  Object.values(run.tree?.index ?? {}).filter((r) => r.state === "confirm")
+    .length;
 </script>
 
 <template>
@@ -107,6 +112,10 @@ function confirmDelete() {
           :active="s.id === store.currentSessionId"
           :has-custom-workspace="
             Boolean(s.workspaceDir && s.workspaceDir !== store.defaultWorkspace)
+          "
+          :running="Boolean(store.runs[s.id])"
+          :pending-confirm="
+            store.runs[s.id] ? confirmCountOf(store.runs[s.id]) : 0
           "
           @select="pickSession"
           @delete="askDelete"

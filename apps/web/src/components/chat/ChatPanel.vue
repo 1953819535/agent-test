@@ -1,18 +1,17 @@
 <!-- src/components/chat/ChatPanel.vue -->
 <script setup>
-import { computed, ref, watch } from "vue";
+import { ref, watch } from "vue";
 import { ArrowDownIcon } from "@lucide/vue";
 import { Button } from "@/components/ui/button";
 
-import MarkdownRenderer from "@/components/common/MarkdownRenderer.vue";
+import ApprovalDock from "./ApprovalDock.vue";
 import ChatComposer from "./ChatComposer.vue";
 import ChatEmptyState from "./ChatEmptyState.vue";
+import MarkdownRenderer from "@/components/common/MarkdownRenderer.vue";
 import MessageBubble from "./MessageBubble.vue";
-import PendingApprovalBanner from "./PendingApprovalBanner.vue";
 import RunPill from "./RunPill.vue";
 
 import { useAutoScroll } from "@/composables/useAutoScroll.js";
-import { useBreakpoints } from "@/composables/useBreakpoints.js";
 import {
   openRunPanel,
   retryLast,
@@ -32,7 +31,6 @@ const input = ref("");
 const listEl = ref(null);
 const composerRef = ref(null);
 
-const { isNarrow } = useBreakpoints();
 const { atBottom, onScroll, scrollToBottom, scheduleFollow } =
   useAutoScroll(listEl);
 
@@ -48,16 +46,6 @@ function getMessageKey(msg) {
   }
   return key;
 }
-
-const pendingConfirmCount = computed(() => {
-  const index = store.live?.tree?.index;
-  if (!index) return 0;
-  return Object.values(index).filter((r) => r.state === "confirm").length;
-});
-
-const showApprovalBanner = computed(
-  () => pendingConfirmCount.value > 0 && (!store.panelOpen || isNarrow.value),
-);
 
 watch(
   () => store.messages.length,
@@ -124,12 +112,6 @@ function handleSend(text) {
           @open="openRunPanel(store.live.tree)"
         />
 
-        <PendingApprovalBanner
-          v-if="showApprovalBanner && store.live"
-          :count="pendingConfirmCount"
-          @open-panel="openRunPanel(store.live.tree)"
-        />
-
         <MarkdownRenderer
           v-if="store.live?.answer"
           :content="store.live.answer"
@@ -152,6 +134,9 @@ function handleSend(text) {
         </Button>
       </div>
     </main>
+
+    <!-- 审批浮层：锚定输入框上方，取代原通知条（面板里的确认卡降级为详情视图） -->
+    <ApprovalDock />
 
     <ChatComposer
       ref="composerRef"

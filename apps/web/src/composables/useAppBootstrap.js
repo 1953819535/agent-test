@@ -1,21 +1,18 @@
 // src/composables/useAppBootstrap.js
-import { computed, reactive } from "vue";
+import { computed } from "vue";
 import {
-  approve,
   loadMeta,
   loadMode,
   loadModels,
   loadRoots,
   loadSessions,
-  notify,
   openSession,
   setSession,
   store,
 } from "@/store.js";
 
+/** 应用启动期的派生状态与初始化；审批提交已提升到 store.js（submitApproval，dock 与面板共用） */
 export function useAppBootstrap() {
-  const submittingApprovalIds = reactive(new Set());
-
   const pendingConfirmCount = computed(() => {
     const index = store.live?.tree?.index;
     if (!index) return 0;
@@ -50,27 +47,11 @@ export function useAppBootstrap() {
     }
   }
 
-  async function handleApprove(id, ok, always) {
-    if (submittingApprovalIds.has(id)) return;
-    submittingApprovalIds.add(id);
-    try {
-      const row = store.live?.tree?.index?.[id];
-      await approve(id, ok, always);
-      if (row?.state === "confirm") {
-        notify("warn", "批准请求失败", "已恢复待批准状态，请重试");
-      }
-    } finally {
-      submittingApprovalIds.delete(id);
-    }
-  }
-
   return {
-    submittingApprovalIds,
     pendingConfirmCount,
     hasPendingConfirm,
     panelIsLive,
     hasAnyTrace,
     initApp,
-    handleApprove,
   };
 }
