@@ -100,7 +100,12 @@ export async function loadRoots() {
 export async function deleteSession(id) {
   if (store.pending) return; // 进行中的会话不能删：响应回来会把消息塞进错误的会话
   const res = await api.deleteSession(id).catch(() => null);
-  if (!res?.ok) notify("error", "删除会话失败", "服务端拒绝或网络异常，可稍后重试");
+  if (!res?.ok) {
+    // 删除被拒（另一端在执行 409 / 网络异常）：会话还在服务端，视图不能清
+    const reason = res ? await res.json().catch(() => ({})) : {};
+    notify("error", "删除会话失败", reason.error || "服务端拒绝或网络异常，可稍后重试");
+    return;
+  }
   if (store.currentSessionId === id) newSession();
   await loadSessions();
 }
@@ -222,8 +227,10 @@ export async function approve(callId, ok, always) {
     }
     return res;
   } catch {
-    // 提交失败：回滚为"待批准"，用户能重试；否则确认框消失、任务静默等 120s 超时被拒
-    row.state = "confirm";
+    // 提交失败：回滚为"待批准"，用户能重试；否则确认框消失、任务静默等 120s 超时被拒。
+    // 但只在状态仍是本次乐观写入的值时回滚——若服务端超时拒绝的 tool_result 已先到
+    // （state 已被置为 error/policy），把行复活成 confirm 会造成批准框死循环
+    if (row.state === (ok ? "pending" : "rejected")) row.state = "confirm";
     return null;
   }
 }
@@ -466,6 +473,24 @@ async function streamRun({ sessionId, message }) {
       });
     } else if (answer) {
       store.messages.push({ role: "assistant", content: answer });
+    } else if (message == null && sid) {
+      // attach 落在运行收尾窗口：服务端 runEvents 已清空、busy 已 false，
+      // 本连接只收到一条 done——答案其实已入库，重拉消息而不是伪造"连接提前结束"
+      const res = await api.messages(sid).catch(() => null);
+      if (res?.ok) {
+        const data = await res.json();
+        store.messages = data.messages.map((m) =>
+          m.role === "user" && Array.isArray(m.trace) ? { ...m, trace: rowsFromTrace(m.trace) } : m,
+        );
+        // 仍在运行（服务端视角）：提示用户可重进会话继续观看，不假装出错
+        if (data.busy) notify("warn", "连接中断", "运行仍在进行，重新进入会话可继续观看");
+      } else {
+        store.messages.push({
+          role: "assistant",
+          content: "连接提前结束，未收到最终回答",
+          error: true,
+        });
+      }
     } else {
       store.messages.push({
         role: "assistant",

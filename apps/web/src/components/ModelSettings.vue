@@ -159,7 +159,8 @@ async function save() {
               <Input v-model="m.maxTokens" class="w-24" type="number" placeholder="最大" />
             </div>
             <label class="flex items-center gap-1.5 text-xs">
-              <Checkbox v-model:checked="m.enabled" /> 启用
+              <!-- reka-ui CheckboxRoot 走 modelValue（v1 的 checked API 已废弃，写 checked 会静默失效） -->
+              <Checkbox v-model="m.enabled" /> 启用
             </label>
             <div class="flex-1"></div>
             <Button variant="ghost" size="icon" class="size-6" title="删除模型" @click="removeModel(p, mi)">

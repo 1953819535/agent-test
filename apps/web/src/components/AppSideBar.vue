@@ -144,7 +144,8 @@ function pickSession(id) {
         <span v-if="s.workspaceDir && s.workspaceDir !== store.defaultWorkspace" :title="s.workspaceDir">
           <FolderIcon class="size-3.5 text-muted-foreground" />
         </span>
-        <span class="flex-none text-[10px] text-muted-foreground">{{ timeAgo(s.updatedAt) }}</span>
+        <!-- 时间戳 <sm 隐藏：给常显的删除按钮让位，避免两者叠字 -->
+        <span class="hidden flex-none text-[10px] text-muted-foreground sm:inline">{{ timeAgo(s.updatedAt) }}</span>
         <!-- 删除按钮 hover 才显形；触屏没有 hover（常显）、键盘 focus 也要显形；阻止冒泡避免触发打开 -->
         <Button
           variant="ghost"

@@ -114,9 +114,11 @@ function toggleTheme() {
 }
 applyTheme();
 
-// —— Esc 键关闭抽屉（遮罩抽屉不是 Dialog，reka 不会替我们处理）：优先关会话栏，再关过程面板 ——
+// —— Esc 键关闭抽屉（遮罩抽屉不是 Dialog，reka 不会替我们处理）：优先关会话栏，再关过程面板。
+//    有弹窗（设置/新建/删除确认）在前时让给 reka 处理，不连带关抽屉 ——
 function onKeydown(e) {
   if (e.key !== "Escape") return;
+  if (document.querySelector('[role="dialog"]')) return;
   if (mobileNavOpen.value) {
     mobileNavOpen.value = false;
     return;
@@ -147,6 +149,16 @@ onUnmounted(() => {
 
 <template>
   <div class="flex h-dvh overflow-hidden bg-background text-foreground">
+    <!-- 会话栏抽屉的遮罩：<640px 且打开时出现，点下去关抽屉 -->
+    <Transition name="fade">
+      <div
+        v-if="isMobile && mobileNavOpen"
+        class="fixed inset-0 z-30 bg-foreground/30 backdrop-blur-[2px] sm:hidden"
+        aria-hidden="true"
+        @click="mobileNavOpen = false"
+      ></div>
+    </Transition>
+
     <AppSideBar
       :drawer-open="mobileNavOpen"
       :narrow="isMobile"
@@ -169,10 +181,10 @@ onUnmounted(() => {
           <MenuIcon />
         </Button>
 
-        <h1 class="mr-1 hidden text-[15px] font-semibold whitespace-nowrap sm:inline">🤖 Agent 聊天</h1>
-        <Badge v-if="wsName" variant="secondary" :title="wsFull" class="hidden shrink-0 md:inline-flex">📁 {{ wsName }}</Badge>
+        <h1 class="mr-1 hidden text-[15px] font-semibold whitespace-nowrap md:inline">🤖 Agent 聊天</h1>
+        <Badge v-if="wsName" variant="secondary" :title="wsFull" class="hidden shrink-0 lg:inline-flex">📁 {{ wsName }}</Badge>
         <!-- 会话标题小屏省略：列表里已经看得到 -->
-        <span class="hidden max-w-[180px] truncate text-xs text-muted-foreground lg:inline">{{ sessionTitle }}</span>
+        <span class="hidden max-w-[180px] truncate text-xs text-muted-foreground xl:inline">{{ sessionTitle }}</span>
 
         <div class="min-w-2 flex-1"></div>
 
@@ -181,7 +193,7 @@ onUnmounted(() => {
           :model-value="modelBase || undefined"
           @update:model-value="onModelChange"
         >
-          <SelectTrigger class="w-32 text-xs lg:w-[180px]" title="当前模型（BYOK）" aria-label="当前模型">
+          <SelectTrigger class="w-24 text-xs sm:w-36 lg:w-[180px]" title="当前模型（BYOK）" aria-label="当前模型">
             <SelectValue placeholder="选择模型" />
           </SelectTrigger>
           <SelectContent>
@@ -193,7 +205,7 @@ onUnmounted(() => {
           :model-value="modelLevel || '__default'"
           @update:model-value="onLevelChange"
         >
-          <SelectTrigger class="hidden w-[118px] text-xs md:flex" title="推理等级（从低到高）" aria-label="推理等级">
+          <SelectTrigger class="hidden w-[118px] text-xs lg:flex" title="推理等级（从低到高）" aria-label="推理等级">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -201,7 +213,8 @@ onUnmounted(() => {
             <SelectItem v-for="l in modelLevels" :key="l" :value="l">{{ l }}</SelectItem>
           </SelectContent>
         </Select>
-        <span v-if="!hasSelection" class="truncate font-mono text-xs text-muted-foreground max-sm:max-w-28">{{ store.model }}</span>
+        <!-- 零配置兜底的模型名：<sm 隐藏，小屏优先保交互控件 -->
+        <span v-if="!hasSelection" class="hidden max-w-40 truncate font-mono text-xs text-muted-foreground sm:inline">{{ store.model }}</span>
 
         <Button variant="ghost" size="icon" title="模型设置（BYOK）" aria-label="模型设置" @click="store.settingsOpen = true">
           <SettingsIcon />
