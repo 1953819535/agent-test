@@ -1,30 +1,44 @@
 <script setup>
 /**
- * 左侧会话栏：会话列表（切换/删除）、新建会话（可选工作区）、权限模式分段控件。
- * 与旧版功能一一对应；删除改为 PrimeVue 确认弹窗（破坏性操作不再静默）。
+ * 左侧会话栏：会话列表（打开/删除）+ 新建会话弹窗（可选工作区）+ 权限模式分段控件。
  */
 import { nextTick, ref } from "vue";
-import { useConfirm } from "primevue/useconfirm";
-import Button from "primevue/button";
-import SelectButton from "primevue/selectbutton";
-import Dialog from "primevue/dialog";
-import InputText from "primevue/inputtext";
-import Message from "primevue/message";
-import { store, openSession, deleteSession, changeMode, createSessionAt, notify } from "../store.js";
+import { FolderIcon, PlusIcon, Trash2Icon } from "@lucide/vue";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 
-const confirm = useConfirm();
+import { changeMode, createSessionAt, deleteSession, openSession, store } from "../store.js";
 
 // —— 新建会话弹窗：输入工作区目录（服务端做白名单校验） ——
-const showWsModal = ref(false);
+const wsOpen = ref(false);
 const wsInput = ref("");
 const wsError = ref("");
 const creating = ref(false);
+const wsInputEl = ref(null);
 
 function openWsModal() {
   wsInput.value = "";
   wsError.value = "";
-  showWsModal.value = true;
-  nextTick(() => document.getElementById("ws-input")?.focus()); // 打开即聚焦，直接粘贴路径
+  wsOpen.value = true;
+  nextTick(() => wsInputEl.value?.focus()); // 打开即聚焦，直接粘贴路径
 }
 
 async function confirmCreate() {
@@ -34,8 +48,7 @@ async function confirmCreate() {
   try {
     // 留空 = 不传，服务端用默认工作区（本项目根目录）
     await createSessionAt(wsInput.value.trim() || undefined);
-    showWsModal.value = false;
-    notify("success", "会话已创建");
+    wsOpen.value = false;
   } catch (e) {
     wsError.value = String(e.message || e); // 白名单拒绝的原因在这里展示
   } finally {
@@ -58,96 +71,108 @@ function timeAgo(ts) {
   return new Date(ts).toLocaleDateString();
 }
 
-function del(id, title, e) {
-  e.stopPropagation();
-  confirm.require({
-    header: "删除会话",
-    message: `确定删除「${title || "未命名会话"}」？删除前会在服务端落盘快照。`,
-    icon: "pi pi-exclamation-triangle",
-    acceptLabel: "删除",
-    rejectLabel: "取消",
-    acceptClass: "p-button-danger",
-    accept: () => void deleteSession(id),
-  });
+// 删除走确认弹窗：会话列表窄，误触代价高
+const deleteTarget = ref(null); // 待确认删除的会话
+function askDelete(id) {
+  deleteTarget.value = id;
+}
+function confirmDelete() {
+  if (deleteTarget.value) void deleteSession(deleteTarget.value);
+  deleteTarget.value = null;
 }
 </script>
 
 <template>
-  <aside class="sidebar">
-    <div class="side-head">
-      <span class="side-title">对话</span>
-      <Button
-        icon="pi pi-plus"
-        rounded
-        text
-        severity="secondary"
-        v-tooltip.right="'新建对话（可选工作区）'"
-        @click="openWsModal"
-      />
+  <aside class="flex w-60 flex-none flex-col border-r bg-sidebar text-sidebar-foreground max-md:w-48">
+    <div class="flex flex-none items-center justify-between px-3 pt-3 pb-1">
+      <span class="text-xs font-medium tracking-wide text-muted-foreground">对话</span>
+      <Button size="icon" variant="ghost" class="size-7" title="新建对话（可选工作区）" @click="openWsModal">
+        <PlusIcon />
+      </Button>
     </div>
 
-    <div class="session-list">
-      <div v-if="!store.sessions.length" class="session-empty">还没有对话</div>
-      <button
+    <nav class="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+      <p v-if="!store.sessions.length" class="px-2 py-6 text-center text-xs text-muted-foreground">还没有对话</p>
+      <div
         v-for="s in store.sessions"
         :key="s.id"
-        type="button"
-        class="session-item"
-        :class="{ active: s.id === store.currentSessionId }"
+        class="group relative mb-0.5 flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1.5 text-sm hover:bg-accent"
+        :class="s.id === store.currentSessionId ? 'bg-accent' : ''"
         @click="openSession(s.id)"
       >
-        <span class="session-title" :title="s.title">{{ s.title || "未命名会话" }}</span>
-        <span
-          v-if="s.workspaceDir && s.workspaceDir !== store.defaultWorkspace"
-          class="session-ws"
-          :title="s.workspaceDir"
-          >📁</span
-        >
-        <span class="session-time">{{ timeAgo(s.updatedAt) }}</span>
-        <span
-          class="session-del"
-          role="button"
-          tabindex="-1"
+        <span class="min-w-0 flex-1 truncate" :title="s.title">{{ s.title }}</span>
+        <span v-if="s.workspaceDir && s.workspaceDir !== store.defaultWorkspace" :title="s.workspaceDir">
+          <FolderIcon class="size-3.5 text-muted-foreground" />
+        </span>
+        <span class="flex-none text-[10px] text-muted-foreground">{{ timeAgo(s.updatedAt) }}</span>
+        <!-- 删除按钮 hover 才显形；阻止冒泡避免触发打开 -->
+        <Button
+          variant="ghost"
+          size="icon"
+          class="absolute -right-1 size-6 opacity-0 transition-opacity group-hover:opacity-100"
           title="删除会话"
-          @click="del(s.id, s.title, $event)"
-          >×</span
+          @click.stop="askDelete(s.id)"
         >
-      </button>
-    </div>
+          <Trash2Icon class="text-muted-foreground" />
+        </Button>
+      </div>
+    </nav>
 
-    <div class="side-foot">
-      <div class="mode-label">权限模式</div>
-      <SelectButton
-        :modelValue="store.mode"
-        :options="MODE_OPTIONS"
-        optionLabel="label"
-        optionValue="value"
-        :allowEmpty="false"
-        class="mode-seg"
-        @update:modelValue="changeMode"
-      />
+    <div class="flex-none border-t px-3 py-3">
+      <div class="mb-1.5 text-xs font-medium tracking-wide text-muted-foreground">权限模式</div>
+      <div class="flex rounded-lg border bg-muted/50 p-0.5" role="group" aria-label="权限模式">
+        <button
+          v-for="m in MODE_OPTIONS"
+          :key="m.value"
+          type="button"
+          class="flex-1 rounded-md px-2 py-1 text-xs transition-colors"
+          :class="store.mode === m.value ? 'bg-background shadow-sm font-medium' : 'text-muted-foreground hover:text-foreground'"
+          :title="m.tip"
+          @click="changeMode(m.value)"
+        >{{ m.label }}</button>
+      </div>
     </div>
 
     <!-- 新建会话弹窗：目录在白名单外会被服务端拒绝并回显原因 -->
-    <Dialog v-model:visible="showWsModal" header="新建会话" :style="{ width: '440px' }" :modal="true">
-      <label class="field-label" for="ws-input">工作区目录（agent 的读写与命令都以它为根）</label>
-      <InputText
-        id="ws-input"
-        v-model="wsInput"
-        class="w-full"
-        placeholder="粘贴文件夹路径；留空 = 默认工作区"
-        spellcheck="false"
-        @keyup.enter="confirmCreate"
-        @keydown.esc.prevent="showWsModal = false"
-      />
-      <Message severity="info" :closable="false" class="ws-roots">
-        允许的根目录：{{ store.roots.join(" ｜ ") }}
-      </Message>
-      <Message v-if="wsError" severity="error" :closable="false">{{ wsError }}</Message>
-      <template #footer>
-        <Button label="取消" severity="secondary" text @click="showWsModal = false" />
-        <Button label="创建" :loading="creating" @click="confirmCreate" />
-      </template>
+    <Dialog :open="wsOpen" @update:open="wsOpen = $event">
+      <DialogContent class="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>新建会话</DialogTitle>
+          <DialogDescription>工作区目录是 agent 的读写与命令的根目录</DialogDescription>
+        </DialogHeader>
+        <Input
+          ref="wsInputEl"
+          v-model="wsInput"
+          placeholder="粘贴文件夹路径；留空 = 默认工作区"
+          spellcheck="false"
+          @keyup.enter="confirmCreate"
+        />
+        <p class="text-xs leading-relaxed text-muted-foreground">允许的根目录：{{ store.roots.join(" ｜ ") }}</p>
+        <p v-if="wsError" class="text-destructive text-sm">{{ wsError }}</p>
+        <DialogFooter>
+          <Button variant="outline" @click="wsOpen = false">取消</Button>
+          <Button :disabled="creating" @click="confirmCreate">{{ creating ? "创建中…" : "创建" }}</Button>
+        </DialogFooter>
+      </DialogContent>
     </Dialog>
+
+    <!-- 删除确认：删除不可恢复，二次确认 -->
+    <AlertDialog :open="!!deleteTarget" @update:open="(v) => (v ? null : (deleteTarget = null))">
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>删除这个会话？</AlertDialogTitle>
+          <AlertDialogDescription>
+            会话与它的历史消息将被删除，且不可恢复。
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>取消</AlertDialogCancel>
+          <AlertDialogAction
+            class="bg-destructive text-white hover:bg-destructive/90"
+            @click="confirmDelete"
+          >删除</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   </aside>
 </template>

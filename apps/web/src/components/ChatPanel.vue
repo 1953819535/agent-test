@@ -1,20 +1,14 @@
 <script setup>
 /**
- * 对话主列：消息列表 + 欢迎页 + 底部输入条。
- * 功能与旧版一致：Enter 发送 / Shift+Enter 换行（兼容中文输入法）、执行中发送键换停止键、
- * 答案流式渲染、自动滚底、代码块复制（事件委托）。
+ * 对话主列：欢迎页（建议示例）+ 消息气泡 + 运行中胶囊 + 最终答案 + 底部输入框。
+ * 过程详情不在这里撑高对话列——每条用户消息只留一行"运行胶囊"，点开看右侧面板。
  */
 import { nextTick, ref, watch } from "vue";
-import Button from "primevue/button";
-import Textarea from "primevue/textarea";
-import {
-  store,
-  sendMessage,
-  stopRun,
-  retryLast,
-  copyText,
-  openRunPanel,
-} from "../store.js";
+import { ArrowUpIcon, SquareIcon } from "@lucide/vue";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+
+import { copyText, openRunPanel, retryLast, sendMessage, stopRun, store } from "../store.js";
 import { renderMarkdown } from "../markdown.js";
 import MessageBubble from "./MessageBubble.vue";
 import RunPill from "./RunPill.vue";
@@ -24,7 +18,7 @@ const listEl = ref(null);
 const inputEl = ref(null);
 
 const WELCOME =
-  "你好！我是一个运行在你电脑上的**编码 Agent**（PrimeVue 前端 · Node.js 零依赖后端）。\n\n能力：查时间/系统信息、浏览与检索项目、分页读代码、HTTP 抓取、日志自评估；**confirm 模式下写文件/执行命令需要你批准**。\n\n试试下面的例子，或直接提问：";
+  "你好！我是一个运行在你电脑上的**编码 Agent**（Vue 3 前端 · Node.js 零依赖后端）。\n\n能力：查时间/系统信息、浏览与检索项目、分页读代码、HTTP 抓取、日志自评估；**confirm 模式下写文件/执行命令需要你批准**。\n\n试试下面的例子，或直接提问：";
 
 const welcomeHtml = renderMarkdown(WELCOME);
 
@@ -52,14 +46,9 @@ const scrollBottom = () =>
 // 不再让每个过程事件都拽动对话列表（用户上翻历史时不会被打断）
 watch(() => [store.messages.length, store.live?.answer], scrollBottom);
 
-// 高度自适应交给 PrimeVue Textarea 的 autoResize（上限由 CSS max-height 控制）
-function focusInput() {
-  nextTick(() => (inputEl.value?.$el ?? inputEl.value)?.focus());
-}
-
 function pick(s) {
   input.value = s;
-  focusInput();
+  nextTick(() => inputEl.value?.focus());
 }
 
 function send() {
@@ -67,7 +56,7 @@ function send() {
   if (!text || store.pending) return;
   input.value = "";
   void sendMessage(text);
-  focusInput();
+  nextTick(() => inputEl.value?.focus());
 }
 
 /** Enter 发送 / Shift+Enter 换行。isComposing：中文输入法选词的那次 Enter 不算发送 */
@@ -94,69 +83,81 @@ async function onCopyClick(e) {
 </script>
 
 <template>
-  <main ref="listEl" class="messages" @click="onCopyClick">
-    <div v-if="!store.messages.length && !store.live" class="welcome">
-      <div class="bubble assistant">
+  <main ref="listEl" class="min-h-0 flex-1 overflow-y-auto" @click="onCopyClick">
+    <div v-if="!store.messages.length && !store.live" class="mx-auto max-w-2xl px-4 py-8">
+      <div class="w-fit max-w-full rounded-2xl rounded-bl-md border bg-muted/40 px-4 py-3 prose prose-sm dark:prose-invert max-w-none">
         <div v-html="welcomeHtml"></div>
       </div>
-      <div class="suggest">
+      <div class="mt-3 flex flex-wrap gap-2">
         <Button
           v-for="s in SUGGESTIONS"
           :key="s"
-          :label="s"
-          severity="contrast"
-          outlined
-          size="small"
+          variant="outline"
+          size="sm"
+          class="rounded-full text-xs text-muted-foreground"
           @click="pick(s)"
-        />
+        >{{ s }}</Button>
       </div>
     </div>
 
-    <MessageBubble v-for="(m, i) in store.messages" :key="i" :msg="m" @retry="retryLast" />
+    <div v-else class="mx-auto flex max-w-3xl flex-col gap-3 px-4 py-6">
+      <MessageBubble v-for="(m, i) in store.messages" :key="i" :msg="m" @retry="retryLast" />
 
-    <!-- 执行中：对话里只显示一行"运行胶囊"，详情在右侧面板 -->
-    <RunPill
-      v-if="store.live"
-      :trace="store.live.tree"
-      live
-      @open="openRunPanel(store.live.tree)"
-    />
+      <!-- 执行中：对话里只显示一行"运行胶囊"，详情在右侧面板 -->
+      <RunPill
+        v-if="store.live"
+        :trace="store.live.tree"
+        live
+        class="self-start"
+        @open="openRunPanel(store.live.tree)"
+      />
 
-    <!-- 执行中的最终答案（到达后才出现；过程不在这里） -->
-    <div v-if="store.live?.answer" class="bubble assistant live">
-      <div class="answer" v-html="renderMarkdown(store.live.answer)"></div>
+      <!-- 执行中的最终答案（到达后才出现；过程不在这里） -->
+      <div v-if="store.live?.answer" class="w-fit max-w-[92%] rounded-2xl rounded-bl-md border bg-muted/40 px-4 py-3 prose prose-sm dark:prose-invert max-w-none">
+        <div v-html="renderMarkdown(store.live.answer)"></div>
+      </div>
     </div>
   </main>
 
-  <footer class="composer">
-    <Textarea
-      ref="inputEl"
-      v-model="input"
-      auto-resize
-      rows="1"
-      class="composer-input"
-      placeholder="输入问题，Enter 发送，Shift+Enter 换行…"
-      autocomplete="off"
-      @keydown="onKeydown"
-    />
-    <!-- 执行中：发送键换成停止键（断开 SSE，服务端在轮边界协作式取消） -->
-    <Button
-      v-if="store.pending"
-      icon="pi pi-stop-circle"
-      severity="danger"
-      rounded
-      aria-label="停止"
-      v-tooltip.top="'停止执行'"
-      @click="stopRun"
-    />
-    <Button
-      v-else
-      icon="pi pi-arrow-up"
-      rounded
-      aria-label="发送"
-      :disabled="store.pending"
-      @click="send"
-    />
-    <p class="hints">{{ HINTS[store.mode] ?? HINTS.confirm }}</p>
+  <footer class="flex-none border-t bg-background px-4 py-3">
+    <div class="mx-auto max-w-3xl">
+      <div class="flex items-end gap-2 rounded-xl border bg-muted/30 p-2 focus-within:ring-3 focus-within:ring-ring/40">
+        <Textarea
+          ref="inputEl"
+          v-model="input"
+          rows="1"
+          class="max-h-40 min-h-9 resize-none border-0 bg-transparent py-1.5 shadow-none focus-visible:ring-0 md:text-sm"
+          placeholder="输入问题，Enter 发送，Shift+Enter 换行…"
+          autocomplete="off"
+          @keydown="onKeydown"
+        />
+        <!-- 执行中：发送键换成停止键（断开 SSE，服务端在轮边界协作式取消） -->
+        <Button
+          v-if="store.pending"
+          id="send"
+          type="button"
+          size="icon"
+          variant="destructive"
+          aria-label="停止"
+          title="停止执行"
+          @click="stopRun"
+        >
+          <SquareIcon />
+        </Button>
+        <Button
+          v-else
+          id="send"
+          type="button"
+          size="icon"
+          aria-label="发送"
+          title="发送"
+          :disabled="!input.trim() || store.pending"
+          @click="send"
+        >
+          <ArrowUpIcon />
+        </Button>
+      </div>
+      <p class="mt-1.5 text-center text-[11px] text-muted-foreground">{{ HINTS[store.mode] ?? HINTS.confirm }}</p>
+    </div>
   </footer>
 </template>

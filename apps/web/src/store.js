@@ -4,18 +4,16 @@
  */
 
 import { reactive } from "vue";
+import { toast } from "vue-sonner";
 import { api, sseEvents } from "./api.js";
 
 const SESSION_KEY = "agent.sessionId";
 const MODEL_KEY = "agent.modelSpec"; // "providerId/modelId" 或 "providerId/modelId$level"
 
-/**
- * Toast 桥：store 是非组件环境，拿不到 useToast()；
- * App.vue 启动时把 PrimeVue 的 toast.add 挂进来，store 里的失败路径调 notify() 出提示。
- */
-export const toastBus = { push: null };
-export function notify(severity, summary, detail) {
-  toastBus.push?.({ severity, summary, detail, life: 3200 });
+/** Toast：vue-sonner 的 toast 是纯函数，组件外可直接调用 */
+export function notify(type, title, description) {
+  const fn = { success: toast.success, error: toast.error, warn: toast.warning, info: toast.info }[type];
+  (fn ?? toast)(title, { description });
 }
 
 export const store = reactive({

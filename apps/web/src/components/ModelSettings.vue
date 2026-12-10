@@ -1,17 +1,27 @@
 <script setup>
 /**
- * 模型供应商设置（BYOK，对齐 ZCode 的"模型设置"）：供应商（Base URL / API Key）+ 模型行
+ * 模型供应商设置（BYOK）：对齐 ZCode 的"模型设置"——供应商（Base URL / API Key）+ 模型行
  * （上下文窗口 / 最大输出 / 推理等级 / 推理参数映射）。整表编辑、整表保存（PUT /api/models）。
  * 推理参数映射 = 等级 → 请求体附加字段的 JSON（如 {"high":{"reasoning_effort":"high"}}），
  * 各家模型方言不硬编码在前端或引擎里，由映射透传。
  */
 import { onMounted, reactive, ref } from "vue";
-import Button from "primevue/button";
-import Dialog from "primevue/dialog";
-import InputText from "primevue/inputtext";
-import Textarea from "primevue/textarea";
-import ToggleSwitch from "primevue/toggleswitch";
-import Message from "primevue/message";
+import { PlusIcon, Trash2Icon } from "@lucide/vue";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
+
 import { api } from "../api.js";
 import { loadModels, notify, store } from "../store.js";
 
@@ -48,14 +58,7 @@ function removeProvider(i) {
   list.splice(i, 1);
 }
 function addModel(p) {
-  p.models.push({
-    id: "",
-    enabled: true,
-    contextWindow: "",
-    maxTokens: "",
-    levelsText: "",
-    mapText: "{}",
-  });
+  p.models.push({ id: "", enabled: true, contextWindow: "", maxTokens: "", levelsText: "", mapText: "{}" });
 }
 function removeModel(p, i) {
   p.models.splice(i, 1);
@@ -111,72 +114,82 @@ async function save() {
 </script>
 
 <template>
-  <Dialog
-    :visible="true"
-    header="模型设置（BYOK）"
-    modal
-    :style="{ width: 'min(720px, 94vw)' }"
-    :closable="true"
-    @update:visible="emit('close')"
-  >
-    <p class="ms-hint">
-      供应商与模型配置保存在服务端 data/models.json（gitignore，含 Key 不进仓库）。
-      选择串 = <code>id/model</code>，推理等级以 <code>$等级</code> 附加；映射按等级透传到请求体。
-    </p>
+  <Dialog :open="true" @update:open="(v) => (!v ? emit('close') : null)">
+    <DialogContent class="max-h-[88dvh] overflow-y-auto sm:max-w-2xl">
+      <DialogHeader>
+        <DialogTitle>模型设置（BYOK）</DialogTitle>
+        <DialogDescription>
+          供应商与模型保存在服务端 data/models.json（gitignore，含 Key 不进仓库）。
+          选择串 = id/model，推理等级以 $等级 附加；映射按等级透传到请求体（如 reasoning_effort / thinking.budget_tokens）。
+        </DialogDescription>
+      </DialogHeader>
 
-    <div v-for="(p, pi) in list" :key="pi" class="ms-provider">
-      <div class="ms-row">
-        <InputText v-model="p.name" class="flex-1" placeholder="供应商名称" />
-        <InputText v-model="p.id" class="ms-id" placeholder="id" />
-        <div class="ms-switch">
-          <ToggleSwitch v-model="p.enabled" />
-          <span>启用</span>
+      <div v-for="(p, pi) in list" :key="pi" class="rounded-lg border p-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <Input v-model="p.name" class="w-44" placeholder="供应商名称" />
+          <Input v-model="p.id" class="w-28 font-mono" placeholder="id" />
+          <label class="flex items-center gap-1.5 text-xs">
+            <Switch v-model="p.enabled" /> 启用
+          </label>
+          <div class="flex-1"></div>
+          <Button variant="ghost" size="sm" class="h-7 text-destructive text-xs" @click="removeProvider(pi)">
+            <Trash2Icon /> 删除供应商
+          </Button>
         </div>
-        <Button icon="pi pi-trash" severity="danger" text rounded @click="removeProvider(pi)" />
-      </div>
-      <InputText v-model="p.baseUrl" class="w-full" placeholder="Base URL（如 https://xx.example.com/v4）" />
-      <InputText
-        v-model="p.apiKey"
-        class="w-full"
-        type="password"
-        placeholder="API Key"
-        autocomplete="off"
-      />
+        <Input v-model="p.baseUrl" class="mt-2 font-mono" placeholder="Base URL（如 https://xx.example.com/v4）" />
+        <Input
+          v-model="p.apiKey"
+          class="mt-2 font-mono"
+          type="password"
+          placeholder="API Key"
+          autocomplete="off"
+        />
 
-      <div v-for="(m, mi) in p.models" :key="mi" class="ms-model">
-        <div class="ms-row">
-          <InputText v-model="m.id" class="ms-id" placeholder="模型 ID" />
-          <InputText v-model="m.contextWindow" class="ms-num" type="number" placeholder="上下文窗口" />
-          <InputText v-model="m.maxTokens" class="ms-num" type="number" placeholder="最大输出" />
-          <div class="ms-switch">
-            <ToggleSwitch v-model="m.enabled" />
-            <span>启用</span>
+        <div v-for="(m, mi) in p.models" :key="mi" class="mt-2.5 rounded-md bg-muted/40 p-2.5">
+          <div class="flex flex-wrap items-center gap-2">
+            <Input v-model="m.id" class="w-44 font-mono" placeholder="模型 ID" />
+            <div class="flex items-center gap-1">
+              <Label class="text-muted-foreground text-[11px] whitespace-nowrap">上下文</Label>
+              <Input v-model="m.contextWindow" class="w-24" type="number" placeholder="窗口" />
+            </div>
+            <div class="flex items-center gap-1">
+              <Label class="text-muted-foreground text-[11px] whitespace-nowrap">输出</Label>
+              <Input v-model="m.maxTokens" class="w-24" type="number" placeholder="最大" />
+            </div>
+            <label class="flex items-center gap-1.5 text-xs">
+              <Checkbox v-model:checked="m.enabled" /> 启用
+            </label>
+            <div class="flex-1"></div>
+            <Button variant="ghost" size="icon" class="size-6" title="删除模型" @click="removeModel(p, mi)">
+              <Trash2Icon class="text-muted-foreground" />
+            </Button>
           </div>
-          <Button icon="pi pi-times" severity="danger" text rounded @click="removeModel(p, mi)" />
+          <Input
+            v-model="m.levelsText"
+            class="mt-2"
+            placeholder="推理等级（从低到高，逗号分隔，如 low, high）"
+          />
+          <Textarea
+            v-model="m.mapText"
+            class="mt-2 font-mono text-xs"
+            rows="3"
+            placeholder='推理参数映射 JSON：{"low":{"reasoning_effort":"low"},"high":{"reasoning_effort":"high"}}'
+          />
         </div>
-        <InputText
-          v-model="m.levelsText"
-          class="w-full"
-          placeholder="推理等级（从低到高，逗号分隔，如 low, high）"
-        />
-        <Textarea
-          v-model="m.mapText"
-          class="w-full ms-map"
-          rows="3"
-          auto-resize
-          placeholder='推理参数映射 JSON：{"low":{"reasoning_effort":"low"},"high":{"reasoning_effort":"high"}}'
-        />
+        <Button variant="outline" size="sm" class="mt-2 h-7 text-xs" @click="addModel(p)">
+          <PlusIcon /> 添加模型
+        </Button>
       </div>
-      <Button label="添加模型" icon="pi pi-plus" size="small" text severity="secondary" @click="addModel(p)" />
-    </div>
 
-    <Button label="添加供应商" icon="pi pi-plus" text severity="secondary" @click="addProvider" />
+      <Button variant="outline" size="sm" class="w-full border-dashed" @click="addProvider">
+        <PlusIcon /> 添加供应商
+      </Button>
 
-    <Message v-if="error" severity="error" :closable="false" class="ms-error">{{ error }}</Message>
-
-    <template #footer>
-      <Button label="取消" severity="secondary" text @click="emit('close')" />
-      <Button label="保存" icon="pi pi-check" :loading="saving" @click="save" />
-    </template>
+      <p v-if="error" class="text-destructive text-sm">{{ error }}</p>
+      <DialogFooter>
+        <Button variant="outline" @click="emit('close')">取消</Button>
+        <Button :disabled="saving" @click="save">{{ saving ? "保存中…" : "保存" }}</Button>
+      </DialogFooter>
+    </DialogContent>
   </Dialog>
 </template>
