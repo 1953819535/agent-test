@@ -109,8 +109,8 @@ onMounted(() => {
 
     <section class="flex min-w-0 flex-1 flex-col">
       <header class="flex flex-none items-center gap-2 border-b px-4 py-2.5">
-        <h1 class="mr-1 text-[15px] font-semibold">🤖 Agent 聊天</h1>
-        <Badge v-if="wsName" variant="secondary" :title="wsFull">📁 {{ wsName }}</Badge>
+        <h1 class="mr-1 text-[15px] font-semibold whitespace-nowrap">🤖 Agent 聊天</h1>
+        <Badge v-if="wsName" variant="secondary" :title="wsFull" class="shrink-0">📁 {{ wsName }}</Badge>
         <span class="max-w-[220px] truncate text-xs text-muted-foreground">{{ sessionTitle }}</span>
 
         <div class="flex-1"></div>
@@ -140,7 +140,7 @@ onMounted(() => {
             <SelectItem v-for="l in modelLevels" :key="l" :value="l">{{ l }}</SelectItem>
           </SelectContent>
         </Select>
-        <span v-if="!hasSelection" class="font-mono text-xs text-muted-foreground">{{ store.model }}</span>
+        <span v-if="!hasSelection" class="font-mono text-xs whitespace-nowrap text-muted-foreground">{{ store.model }}</span>
 
         <Button variant="ghost" size="icon" title="模型设置（BYOK）" @click="store.settingsOpen = true">
           <SettingsIcon />
@@ -154,7 +154,7 @@ onMounted(() => {
           <SunIcon v-if="themeDark" />
           <MoonIcon v-else />
         </Button>
-        <Button variant="outline" size="sm" :disabled="!hasAnyTrace" @click="toggleRunPanel">
+        <Button variant="outline" size="sm" class="whitespace-nowrap" :disabled="!hasAnyTrace" @click="toggleRunPanel">
           <span v-if="pendingConfirm" class="size-2 rounded-full bg-amber-500"></span>
           执行过程
         </Button>

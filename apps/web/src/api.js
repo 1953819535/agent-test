@@ -10,6 +10,14 @@ const post = (url, body, signal) =>
     signal,
   });
 
+const put = (url, body, signal) =>
+  fetch(url, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body ?? {}),
+    signal,
+  });
+
 export const api = {
   /** 注意：sessions/:id 返回原始 res（调用方需要检查 404） */
   messages: (id) => fetch(`/api/sessions/${id}`),
@@ -33,9 +41,9 @@ export const api = {
   stopSession: (id) => post(`/api/sessions/${id}/stop`),
   /** 模型供应商注册表（BYOK）：设置弹窗的数据源 */
   models: () => fetch("/api/models").then((r) => r.json()),
-  /** 保存模型供应商配置（整表提交）；非 2xx 抛出服务端 error 文本 */
+  /** 保存模型供应商配置（整表提交，服务端路由是 PUT）；非 2xx 抛出服务端 error 文本 */
   saveModels: (providers) =>
-    post("/api/models", { providers }).then(async (r) => {
+    put("/api/models", { providers }).then(async (r) => {
       const data = await r.json();
       if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
       return data;
